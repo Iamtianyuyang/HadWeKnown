@@ -56,6 +56,7 @@ export function App() {
   }).then(refreshStatus)
   const runPause = () => api.post('/simulation/pause').then(refreshStatus)
   const runResume = () => api.post('/simulation/resume').then(refreshStatus)
+  const runStop = () => api.post('/simulation/stop').then(refreshStatus)
   const runRollback = () => api.post('/simulation/rollback').then(() => {
     refreshStatus()
     refreshCompare()
@@ -95,8 +96,10 @@ export function App() {
     : status?.status === 'done'
       ? 'A/B 已完成'
       : status?.status === 'done_a'
-        ? 'A 完成，待回溯'
-        : '未启动'
+      ? 'A 完成，待回溯'
+      : status?.status === 'stopped'
+        ? '已停止'
+      : '未启动'
 
   return (
     <div>
@@ -106,9 +109,9 @@ export function App() {
             <div className="logo">
               <img className="logo-icon" src="/brand/had_we_known_icon.svg" alt="Had We Known Icon" />
             </div>
-            <button className={`nav-tab ${tab === 'dashboard' ? 'active' : ''}`} onClick={() => setTab('dashboard')}>模拟看板</button>
-            <button className={`nav-tab ${tab === 'compare' ? 'active' : ''}`} onClick={() => setTab('compare')}>时间线对比</button>
-            <button className={`nav-tab ${tab === 'paradox' ? 'active' : ''}`} onClick={() => setTab('paradox')}>悖论案例</button>
+            <button type="button" className={`nav-tab ${tab === 'dashboard' ? 'active' : ''}`} onClick={() => setTab('dashboard')}>模拟看板</button>
+            <button type="button" className={`nav-tab ${tab === 'compare' ? 'active' : ''}`} onClick={() => setTab('compare')}>时间线对比</button>
+            <button type="button" className={`nav-tab ${tab === 'paradox' ? 'active' : ''}`} onClick={() => setTab('paradox')}>悖论案例</button>
           </div>
           <div className="nav-right">
             <span className={badgeClass}>{badgeText}</span>
@@ -121,11 +124,12 @@ export function App() {
                 <option value="max">最快</option>
               </select>
             </label>
-            <button className="ctrl-btn" onClick={runPause}>⏸ 暂停</button>
-            <button className="ctrl-btn" onClick={runResume}>⏯ 恢复</button>
-            <button className="ctrl-btn danger" onClick={runRollback}>⏪ 回溯</button>
-            <button className="ctrl-btn" onClick={runSnapshot}>📸 快照</button>
-            <button className="ctrl-btn primary" onClick={runStart}>▶ 启动</button>
+            <button type="button" className="ctrl-btn warning" onClick={runPause}>⏸ 暂停</button>
+            <button type="button" className="ctrl-btn success" onClick={runResume}>⏯ 恢复</button>
+            <button type="button" className="ctrl-btn danger" onClick={runStop}>⏹ 停止</button>
+            <button type="button" className="ctrl-btn danger" onClick={runRollback}>⏪ 回溯</button>
+            <button type="button" className="ctrl-btn" onClick={runSnapshot}>📸 快照</button>
+            <button type="button" className="ctrl-btn primary" onClick={runStart}>▶ 启动</button>
           </div>
         </div>
       </div>

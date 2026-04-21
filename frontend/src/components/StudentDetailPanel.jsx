@@ -71,7 +71,7 @@ export function StudentDetailPanel({
           </div>
           <div className="row" style={{ gap: 8 }}>
             <span className="badge">当前分 {fmt(agent.score, 1)}</span>
-            <button onClick={onClose}>关闭</button>
+            <button type="button" className="ctrl-btn" onClick={onClose}>关闭</button>
           </div>
         </div>
 

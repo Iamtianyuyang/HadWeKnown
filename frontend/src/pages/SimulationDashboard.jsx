@@ -85,7 +85,7 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
       <div className="panel config-panel">
         <div className="row config-header">
           <div className="panel-title">开跑前参数设置</div>
-          <button className="ctrl-btn" onClick={() => setParamsCollapsed((v) => !v)}>
+          <button type="button" className="ctrl-btn" onClick={() => setParamsCollapsed((v) => !v)}>
             {paramsCollapsed ? '展开' : '折叠'}
           </button>
         </div>
@@ -102,7 +102,7 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
         </div>
 
         <div className="config-actions">
-          <button className="ctrl-btn primary" onClick={onSaveSettings}>💾 保存参数</button>
+          <button type="button" className="ctrl-btn primary" onClick={onSaveSettings}>💾 保存参数</button>
         </div>
       </div>
 

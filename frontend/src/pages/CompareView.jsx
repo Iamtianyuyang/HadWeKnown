@@ -74,7 +74,7 @@ export function CompareView({ active = false, data, onRefresh = () => {} }) {
                 <option key={a.agent_id} value={a.agent_id}>{a.name}</option>
               ))}
             </select>
-            <button className="ctrl-btn" onClick={onRefresh}>刷新</button>
+            <button type="button" className="ctrl-btn" onClick={onRefresh}>刷新</button>
           </div>
         </div>
         {selected ? <CompareChart agentId={selected} /> : <div className="empty-tip">暂无可展示学生</div>}

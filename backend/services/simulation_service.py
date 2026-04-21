@@ -364,6 +364,7 @@ class SimulationService:
     ) -> dict[str, Any]:
         if self.task and not self.task.done():
             return {"message": "已有模拟在运行"}
+        self.pause_flag = False
 
         self.runtime = self._resolve_runtime(
             start_day,
@@ -392,9 +393,12 @@ class SimulationService:
 
     async def _run_a_flow(self) -> None:
         assert self.runtime is not None
-        self.rewind_snapshot_path = None
-        await self._run_timeline("A", self.runtime.start_day, self.runtime.end_day)
-        self.sim_state["status"] = "done_a"
+        try:
+            self.rewind_snapshot_path = None
+            await self._run_timeline("A", self.runtime.start_day, self.runtime.end_day)
+            self.sim_state["status"] = "done_a"
+        except asyncio.CancelledError:
+            return
 
     def launch_timeline_b(self) -> dict[str, Any]:
         if self.task and not self.task.done():
@@ -402,6 +406,7 @@ class SimulationService:
         if not self.agents or self.runtime is None:
             return {"message": "请先运行 Timeline A"}
 
+        self.pause_flag = False
         self.sim_state["status"] = "running"
         self.sim_state["timeline"] = "B"
         self.task = asyncio.create_task(self._run_b_flow())
@@ -418,27 +423,30 @@ class SimulationService:
         return {"message": f"快照已保存: {path}"}
 
     async def _run_b_flow(self) -> None:
-        assert self.runtime is not None
-        self.regrets = await self.snapshot_service.build_regrets(self.agents)
-        (self.output_dir / "regrets.json").write_text(
-            json.dumps(self.regrets, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        if self.rewind_snapshot_path is not None:
-            await self.snapshot_service.load(self.agents, self.rewind_snapshot_path)
-        rewind_date = None
         try:
-            rewind_date = (date.fromisoformat(self.runtime.start_date) + timedelta(days=self.runtime.rewind_day)).isoformat()
-        except ValueError:
+            assert self.runtime is not None
+            self.regrets = await self.snapshot_service.build_regrets(self.agents)
+            (self.output_dir / "regrets.json").write_text(
+                json.dumps(self.regrets, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            if self.rewind_snapshot_path is not None:
+                await self.snapshot_service.load(self.agents, self.rewind_snapshot_path)
             rewind_date = None
-        self.snapshot_service.inject_memories(
-            self.agents,
-            self.regrets,
-            rewind_day=self.runtime.rewind_day,
-            rewind_date=rewind_date,
-        )
-        await self._run_timeline("B", self.runtime.rewind_day, self.runtime.end_day)
-        self.sim_state["status"] = "done"
+            try:
+                rewind_date = (date.fromisoformat(self.runtime.start_date) + timedelta(days=self.runtime.rewind_day)).isoformat()
+            except ValueError:
+                rewind_date = None
+            self.snapshot_service.inject_memories(
+                self.agents,
+                self.regrets,
+                rewind_day=self.runtime.rewind_day,
+                rewind_date=rewind_date,
+            )
+            await self._run_timeline("B", self.runtime.rewind_day, self.runtime.end_day)
+            self.sim_state["status"] = "done"
+        except asyncio.CancelledError:
+            return
 
     def pause(self) -> dict[str, str]:
         self.pause_flag = True
@@ -449,6 +457,18 @@ class SimulationService:
         self.pause_flag = False
         self.sim_state["status"] = "running"
         return {"message": "已恢复"}
+
+    def stop(self) -> dict[str, str]:
+        if self.task and not self.task.done():
+            self.pause_flag = False
+            self.task.cancel()
+            self.sim_state["status"] = "stopped"
+            return {"message": "已停止当前模拟"}
+        if self.sim_state.get("status") == "paused":
+            self.pause_flag = False
+            self.sim_state["status"] = "stopped"
+            return {"message": "已停止当前模拟"}
+        return {"message": "当前没有运行中的模拟"}
 
     def reset(self) -> dict[str, str]:
         self.pause_flag = False

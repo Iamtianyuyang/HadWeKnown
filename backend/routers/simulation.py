@@ -55,6 +55,11 @@ async def resume():
     return simulation_service.resume()
 
 
+@router.post("/stop")
+async def stop():
+    return simulation_service.stop()
+
+
 @router.post("/reset")
 async def reset():
     return simulation_service.reset()

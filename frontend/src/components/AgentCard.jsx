@@ -18,14 +18,8 @@ export function AgentCard({ agent, onClick, selected = false }) {
   return (
     <button
       type="button"
-      className={`agent-card ${agent.future_memory ? 'has-memory' : ''}`}
+      className={`agent-card ${agent.future_memory ? 'has-memory' : ''} ${selected ? 'selected' : ''}`}
       onClick={onClick}
-      style={{
-        textAlign: 'left',
-        width: '100%',
-        borderColor: selected ? '#1570ef' : undefined,
-        boxShadow: selected ? '0 0 0 2px rgba(21,112,239,0.12)' : undefined,
-      }}
     >
       <div className="ac-header">
         <span className="ac-name">{agent.name}</span>
