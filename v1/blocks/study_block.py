@@ -29,7 +29,8 @@ class StudyBlock:
         self._rng = random.Random(rng_seed)
         self._score_model = score_model or {}
 
-    async def forward(self, context: str) -> str:
+    def build_prompt(self, context: str) -> str:
+        """构建 LLM prompt（用于批量请求）。"""
         profile = self.agent.profile
         pool = self.agent.custom_data_pool
         personality = profile.get("personality", {})
@@ -41,7 +42,7 @@ class StudyBlock:
         future_mem = pool.get("future_memory") or ""
         future_section = f"\n【来自未来的记忆】\n{future_mem}" if future_mem else ""
 
-        prompt = (
+        return (
             f"你是{profile['name']}，{profile.get('background', '')}。\n"
             f"你的目标：{profile.get('goal', '')}\n"
             f"你的核心矛盾：{profile.get('core_conflict', '')}\n"
@@ -55,19 +56,30 @@ class StudyBlock:
             f"- 昨夜睡眠：{pool['sleep_hours']:.1f} 小时\n"
             f"- 今日计划学习时长：{pool['study_hours']} 小时\n\n"
             f"今日情况：{context}\n"
-            "要求：\n"
-            "1) 必须是第一人称；\n"
-            "2) 必须体现你的核心矛盾和至少一个性格参数；\n"
-            "3) 不能使用泛化模板句（如“优先修正薄弱科目，减少内耗”）；\n"
-            "4) 给出一个今天可执行的具体动作（含科目/时段/方法之一）；\n"
-            "5) 80字以内。"
+            "【重要指令】\n"
+            "1. 直接输出你的回答，不要任何思考过程或分析；\n"
+            "2. 必须是第一人称；\n"
+            "3. 必须体现你的核心矛盾和至少一个性格参数；\n"
+            "4. 不能使用泛化模板句（如“优先修正薄弱科目，减少内耗”）；\n"
+            "5. 给出一个今天可执行的具体动作（可以是学习、课堂小动作、娱乐放松等）；\n"
+            "   可选的动作类型：\n"
+            "   - 学习类：复盘错题、专项练习、整理笔记、刷题、请教同学等\n"
+            "   - 课堂类：发呆走神、传纸条、课上睡觉、偷偷看小说、戴耳机听音乐等\n"
+            "   - 娱乐类：课间聊天、跑操放松、周末逛街、玩手机游戏、看电影、和朋友聚餐等\n"
+            "   - 休息类：补觉睡觉、校园散步、听听音乐、什么也不做等\n"
+            "6. 80字以内。"
         )
 
-        decision = await self.llm.acompletion(prompt)
+    def update_from_decision(self, decision: str, context: str) -> str:
+        """根据决策更新 agent 状态（用于批量请求）。"""
+        profile = self.agent.profile
+        pool = self.agent.custom_data_pool
+
+        if not str(decision or "").strip():
+            decision = self._fallback_decision(profile, pool, context)
 
         pool["day"] = int(pool.get("day", 0)) + 1
         mood = float(pool["mood"]) + self._mood_delta(decision)
-        # 情绪回归：长期围绕中枢波动，避免单向累加到 1.0
         mood += (0.55 - mood) * 0.08
         pool["mood"] = max(0.2, min(0.95, mood))
         pool["anxiety_level"] = max(0.0, min(1.0, float(pool["anxiety_level"]) + self._anxiety_delta(decision, context)))
@@ -76,7 +88,6 @@ class StudyBlock:
         score_max = float(self._score_model.get("score_max", 750.0))
         pool["score"] = max(score_min, min(score_max, float(pool["score"]) + self._score_delta(pool, decision)))
 
-        # 学习时长回归个人基线，避免长期漂移
         base_hours = float(pool.get("study_hours_base", 8.0))
         current_hours = float(pool.get("study_hours", base_hours))
         adjusted_hours = current_hours + (base_hours - current_hours) * 0.2
@@ -84,10 +95,40 @@ class StudyBlock:
 
         return decision
 
+    async def forward(self, context: str) -> str:
+        profile = self.agent.profile
+        pool = self.agent.custom_data_pool
+
+        prompt = self.build_prompt(context)
+
+        try:
+            decision = await self.llm.acompletion(prompt)
+        except Exception:
+            decision = self._fallback_decision(profile, pool, context)
+
+        return self.update_from_decision(decision, context)
+
+    def _fallback_decision(self, profile: dict[str, Any], pool: dict[str, Any], context: str) -> str:
+        name = str(profile.get("name", "我"))
+        weak_subject = "数学"
+        if "英语" in context:
+            weak_subject = "英语"
+        elif "物理" in context:
+            weak_subject = "物理"
+        elif "语文" in context:
+            weak_subject = "语文"
+        study_hours = float(pool.get("study_hours", 8.0))
+        minutes = 45 if study_hours >= 7 else 30
+        return f"我是{name}，先用{minutes}分钟复盘{weak_subject}错题，再做同类3题并记录1条改进点。"
+
     def _mood_delta(self, decision: str) -> float:
-        positive = ["专注", "坚持", "进步", "突破", "相信"]
-        negative = ["放弃", "焦虑", "崩溃", "失眠", "无力"]
+        positive = ["专注", "坚持", "进步", "突破", "相信", "放松", "开心", "愉快", "散步", "聊天", "聚会", "听音乐", "运动", "睡觉", "补觉"]
+        negative = ["放弃", "焦虑", "崩溃", "失眠", "无力", "担心", "害怕", "紧张", "自责", "后悔"]
+        neutral_entertainment = ["发呆", "走神", "看小说", "玩游戏", "刷视频", "追剧"]
         score = sum(1 for w in positive if w in decision) - sum(1 for w in negative if w in decision)
+        # 娱乐活动通常会提升情绪但可能带来焦虑
+        if any(w in decision for w in neutral_entertainment):
+            score += 0.5  # 短期情绪提升
         return score * 0.02
 
     def _score_delta(self, pool: dict[str, Any], decision: str) -> float:
@@ -120,10 +161,18 @@ class StudyBlock:
         delta = 0.0
         if any(word in context for word in ["月考", "期中", "一模", "二模", "高考"]):
             delta += 0.05
-        if any(word in decision for word in ["复盘", "拆解", "计划", "坚持"]):
+        if any(word in decision for word in ["复盘", "拆解", "计划", "坚持", "专注"]):
             delta -= 0.03
         if any(word in decision for word in ["崩溃", "无力", "放弃"]):
             delta += 0.06
+        # 娱乐行为可能带来罪恶感，增加焦虑
+        entertainment_guilt = ["游戏", "玩游戏", "刷视频", "追剧", "看小说", "发呆", "走神", "睡觉", "逛街", "玩"]
+        if any(word in decision for word in entertainment_guilt):
+            delta += 0.02  # 轻微的罪恶感
+        # 真正的放松可以减轻焦虑
+        true_relaxation = ["散步", "听音乐", "运动", "跑步", "聊天", "朋友"]
+        if any(word in decision for word in true_relaxation) and not any(word in decision for word in entertainment_guilt):
+            delta -= 0.02
         return delta
 
     def _sleep_delta(self, pool: dict[str, Any], context: str) -> float:
@@ -136,9 +185,24 @@ class StudyBlock:
         return base + self._rng.gauss(0, 0.05)
 
     def _method_factor(self, decision: str) -> float:
-        positive = ["复盘", "错题", "拆解", "计划", "弱科", "规律"]
-        negative = ["盲刷", "摆烂", "拖延", "随机"]
+        # 高效学习行为
+        high_efficiency = ["复盘", "错题", "拆解", "计划", "弱科", "规律", "整理", "总结", "请教", "专项"]
+        # 普通学习行为
+        medium_efficiency = ["刷题", "做题", "练习", "看书", "学习", "自习", "复习"]
+        # 低效率/娱乐行为（对分数提升帮助不大）
+        low_efficiency = ["发呆", "走神", "睡觉", "小说", "漫画", "游戏", "视频", "追剧", "聊天", "散步", "音乐", "娱乐"]
+        # 负面行为
+        negative = ["盲刷", "摆烂", "拖延", "随机", "放弃", "崩溃"]
+
         score = 0.5
-        score += sum(0.08 for w in positive if w in decision)
-        score -= sum(0.1 for w in negative if w in decision)
-        return max(0.2, min(1.0, score))
+        # 高效学习行为加分
+        score += sum(0.08 for w in high_efficiency if w in decision)
+        # 普通学习行为少量加分
+        if any(w in decision for w in medium_efficiency) and not any(w in decision for w in high_efficiency):
+            score += 0.03
+        # 低效率/娱乐行为减分
+        score -= sum(0.12 for w in low_efficiency if w in decision)
+        # 严重负面行为大幅减分
+        score -= sum(0.15 for w in negative if w in decision)
+
+        return max(0.1, min(1.2, score))

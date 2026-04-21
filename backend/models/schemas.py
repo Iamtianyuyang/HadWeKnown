@@ -64,6 +64,31 @@ class SpeedRequest(BaseModel):
     speed: str = "normal"
 
 
+class LLMConfigRequest(BaseModel):
+    request_type: Optional[str] = None
+    temperature: Optional[float] = None
+    max_tokens: Optional[int] = None
+    timeout_seconds: Optional[int] = None
+    max_concurrency: Optional[int] = None
+    max_retries: Optional[int] = None
+    retry_base_seconds: Optional[float] = None
+    retry_max_seconds: Optional[float] = None
+    enable_response_cache: Optional[bool] = None
+    cache_max_entries: Optional[int] = None
+    cache_semantic_key: Optional[bool] = None
+    enable_batch_requests: Optional[bool] = None
+    batch_size: Optional[int] = None
+    batch_format: Optional[str] = None  # separator 或 json
+    # 防阻塞配置
+    circuit_failure_threshold: Optional[int] = None
+    circuit_recovery_timeout: Optional[float] = None
+    rate_limit_max_tokens: Optional[int] = None
+    rate_limit_refill_rate: Optional[float] = None
+    request_timeout_soft: Optional[float] = None
+    enable_concurrency_limit: Optional[bool] = None
+    max_concurrent_requests: Optional[int] = None
+
+
 class SaveRunConfigRequest(BaseModel):
     start_date: Optional[str] = None
     start_day: Optional[int] = None
@@ -71,3 +96,4 @@ class SaveRunConfigRequest(BaseModel):
     rewind_day: Optional[int] = None
     request_interval_seconds: Optional[float] = None
     rng_seed: Optional[int] = None
+    llm_request: Optional[LLMConfigRequest] = None

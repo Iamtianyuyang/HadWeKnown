@@ -15,6 +15,39 @@ llm_request:
   temperature: 0.7
   max_tokens: 512
   timeout_seconds: 30
+  # 并发请求数（>1 可显著提速；受 API 限流影响，建议 2-8）
+  max_concurrency: 8
+  # 失败自动重试次数（不含首次请求）
+  max_retries: 3
+  # 重试退避时间（秒）
+  retry_base_seconds: 0.5
+  retry_max_seconds: 4.0
+  # 是否缓存完全相同 prompt 的响应（重复场景可提速）
+  enable_response_cache: true
+  cache_max_entries: 1000
+  # 使用语义化缓存键（忽略分数、情绪等微小变化，大幅提升缓存命中率）
+  cache_semantic_key: true
+  # 批量请求优化：将多个 prompt 合并到一次 API 请求中（实验性功能）
+  enable_batch_requests: false
+  # 每批包含的请求数量（建议 2-8）
+  batch_size: 4
+  # 批量请求格式：separator（分隔线）或 json（JSON 数组，推荐）
+  batch_format: json
+  # ========== 防阻塞配置 ==========
+  # 熔断器：连续失败多少次后熔断
+  circuit_failure_threshold: 5
+  # 熔断器：熔断后等待多久尝试恢复（秒）
+  circuit_recovery_timeout: 30.0
+  # 限流器：令牌桶容量（最大突发请求数）
+  rate_limit_max_tokens: 20
+  # 限流器：每秒补充多少令牌（平均请求速率）
+  rate_limit_refill_rate: 5.0
+  # 软超时：首次请求的超时时间（比硬超时更激进，秒）
+  request_timeout_soft: 10.0
+  # 启用并发限制
+  enable_concurrency_limit: true
+  # 最大并发请求数
+  max_concurrent_requests: 8
 
 experiment:
   id: had_we_known_timeline_a

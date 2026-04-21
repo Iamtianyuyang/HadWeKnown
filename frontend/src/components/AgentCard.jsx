@@ -29,7 +29,12 @@ export function AgentCard({ agent, onClick, selected = false }) {
       <MoodBar value={agent.mood} className="mood-track" fillClassName="mood-fill" moodPct={moodPct} />
       <div className="ac-mood">{Number(agent.mood || 0).toFixed(2)}</div>
       <div className="ac-decision">{agent.last_decision || '暂无决策记录'}</div>
-      {agent.future_memory ? <div className="memory-tag" title={memoryText}>{memoryStrength}</div> : null}
+      <div className="activity-tags">
+        {agent.entertainment_activity && agent.entertainment_activity !== '学习复盘' && agent.entertainment_activity !== '未记录' ? (
+          <span className="activity-tag" data-activity={agent.entertainment_activity} title={agent.entertainment_activity}>{agent.entertainment_activity}</span>
+        ) : null}
+        {agent.future_memory ? <div className="memory-tag" title={memoryText}>{memoryStrength}</div> : null}
+      </div>
     </button>
   )
 }

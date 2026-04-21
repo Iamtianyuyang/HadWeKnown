@@ -1,11 +1,23 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+from typing import Optional
 
 from backend.models.schemas import SaveRunConfigRequest, SimulationStatus, SpeedRequest, StartRequest
 from backend.services.simulation_service import simulation_service
 
 router = APIRouter()
+
+
+class CreateSessionRequest(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = ""
+
+
+class SaveToSessionRequest(BaseModel):
+    session_id: Optional[str] = None
+    name: Optional[str] = None
 
 
 @router.post("/start")
@@ -33,6 +45,11 @@ async def save_snapshot(tag: str = "manual"):
 @router.get("/status", response_model=SimulationStatus)
 async def get_status():
     return simulation_service.sim_state
+
+
+@router.get("/logs")
+async def get_logs(since: int = 0, limit: int = 200):
+    return simulation_service.get_logs(since=since, limit=limit)
 
 
 @router.get("/config")
@@ -68,3 +85,78 @@ async def reset():
 @router.post("/speed")
 async def set_speed(payload: SpeedRequest):
     return simulation_service.set_speed(payload.speed)
+
+
+# === 回放会话管理 API ===
+
+@router.get("/sessions")
+async def list_sessions():
+    """列出所有回放会话。"""
+    sessions = simulation_service.list_sessions()
+    return {"sessions": sessions}
+
+
+@router.get("/sessions/{session_id}")
+async def get_session(session_id: str):
+    """获取单个会话详情。"""
+    session = simulation_service.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    return session
+
+
+@router.post("/sessions")
+async def create_session(payload: CreateSessionRequest):
+    """创建新的回放会话。"""
+    session = simulation_service.create_session(name=payload.name, description=payload.description or "")
+    return session
+
+
+@router.post("/sessions/save-current")
+async def save_current_to_session(payload: SaveToSessionRequest):
+    """将当前运行的数据保存到会话。"""
+    session = simulation_service.save_current_to_session(
+        session_id=payload.session_id,
+        name=payload.name,
+    )
+    return session
+
+
+@router.post("/sessions/{session_id}/load")
+async def load_session(session_id: str):
+    """加载回放会话。"""
+    success = simulation_service.load_session(session_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="session not found")
+    return {"message": "session loaded", "session_id": session_id}
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(session_id: str):
+    """删除回放会话。"""
+    success = simulation_service.delete_session(session_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="session not found")
+    return {"message": "session deleted", "session_id": session_id}
+
+
+@router.get("/sessions/{session_id}/replay/{timeline}/days")
+async def get_session_replay_days(session_id: str, timeline: str):
+    """获取会话中某个时间线的可用回放天数。"""
+    key = timeline.upper()
+    if key not in {"A", "B"}:
+        raise HTTPException(status_code=400, detail="timeline must be A or B")
+    days = simulation_service.list_session_replay_days(session_id, key)
+    return {"session_id": session_id, "timeline": key, "days": days}
+
+
+@router.get("/sessions/{session_id}/replay/{timeline}/day/{day}")
+async def get_session_replay_day(session_id: str, timeline: str, day: int):
+    """从会话中获取某一天的回放数据。"""
+    key = timeline.upper()
+    if key not in {"A", "B"}:
+        raise HTTPException(status_code=400, detail="timeline must be A or B")
+    payload = simulation_service.get_session_replay_day(session_id, key, day)
+    if payload is None:
+        raise HTTPException(status_code=404, detail=f"replay day not found: session={session_id}, timeline={key}, day={day}")
+    return payload

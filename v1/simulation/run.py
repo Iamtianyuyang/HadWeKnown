@@ -35,6 +35,23 @@ def _to_bool(value: Any, default: bool = False) -> bool:
     return bool(value)
 
 
+async def _gather_with_limit(coros: list[Any], limit: int) -> list[Any]:
+    safe_limit = max(1, int(limit))
+    if safe_limit <= 1:
+        out: list[Any] = []
+        for coro in coros:
+            out.append(await coro)
+        return out
+
+    semaphore = asyncio.Semaphore(safe_limit)
+
+    async def _runner(coro: Any) -> Any:
+        async with semaphore:
+            return await coro
+
+    return await asyncio.gather(*[_runner(c) for c in coros])
+
+
 def _load_simulation_config(config_dir: Path) -> dict[str, Any]:
     cfg_path = config_dir / "simulation.yaml"
     if not cfg_path.exists():
@@ -81,6 +98,23 @@ def _build_llm(cfg: dict[str, Any]):
                 temperature=float(llm_cfg.get("temperature", 0.7)),
                 max_tokens=int(llm_cfg.get("max_tokens", 512)),
                 timeout_seconds=int(llm_cfg.get("timeout_seconds", 30)),
+                max_retries=int(llm_cfg.get("max_retries", 2)),
+                retry_base_seconds=float(llm_cfg.get("retry_base_seconds", 0.8)),
+                retry_max_seconds=float(llm_cfg.get("retry_max_seconds", 8.0)),
+                enable_response_cache=_to_bool(llm_cfg.get("enable_response_cache"), False),
+                cache_max_entries=int(llm_cfg.get("cache_max_entries", 500)),
+                cache_semantic_key=_to_bool(llm_cfg.get("cache_semantic_key"), True),
+                enable_batch_requests=_to_bool(llm_cfg.get("enable_batch_requests"), False),
+                batch_size=int(llm_cfg.get("batch_size", 4)),
+                batch_format=str(llm_cfg.get("batch_format", "separator")),
+                # 防阻塞配置
+                circuit_failure_threshold=int(llm_cfg.get("circuit_failure_threshold", 5)),
+                circuit_recovery_timeout=float(llm_cfg.get("circuit_recovery_timeout", 30.0)),
+                rate_limit_max_tokens=int(llm_cfg.get("rate_limit_max_tokens", 20)),
+                rate_limit_refill_rate=float(llm_cfg.get("rate_limit_refill_rate", 5.0)),
+                request_timeout_soft=float(llm_cfg.get("request_timeout_soft", 10.0)),
+                enable_concurrency_limit=_to_bool(llm_cfg.get("enable_concurrency_limit", True)),
+                max_concurrent_requests=int(llm_cfg.get("max_concurrent_requests", 8)),
             )
         )
     return RuleBasedLLM()
@@ -198,6 +232,9 @@ async def _run_timeline(
     max_students_in_console: int | None = None,
     environment_tuning: dict[str, Any] | None = None,
     score_model: dict[str, Any] | None = None,
+    llm_max_concurrency: int = 1,
+    llm_enable_batch: bool = False,
+    llm_batch_size: int = 4,
 ) -> dict[str, Any]:
     env = HighSchoolEnvironment(
         total_days=max(365, end_day + 1),
@@ -226,23 +263,44 @@ async def _run_timeline(
         day_rows: list[dict[str, Any]] = []
         peer_interactions_count = 0
         rest_type = env.get_rest_type(day)
+
+        # 先为所有 agent 准备 context
+        agent_contexts: list[tuple[StudentAgent, str]] = []
         for agent in agents:
             env.apply_rest_effects(agent.custom_data_pool, day, profile=agent.profile)
             recent_scores = [d["score"] for d in daily if d["agent_id"] == agent.id][-30:]
             context = await env.get_context(agent.id, day=day, recent_scores=recent_scores, profile=agent.profile)
-            decision = await agent.run(context)
-            exam_score = None
-            if exam_label is not None:
-                exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile)
+            agent_contexts.append((agent, context))
 
-            daily.append(
-                {
+        # 批量或单独执行 LLM 请求
+        if llm_enable_batch and len(agent_contexts) > 1 and hasattr(agents[0].llm, 'acompletion_batch'):
+            # 批量模式：先收集所有 prompt，然后批量执行
+            decisions: list[str] = []
+            # 分批处理
+            for i in range(0, len(agent_contexts), llm_batch_size):
+                batch = agent_contexts[i:i + llm_batch_size]
+                prompts = []
+                # 为每个 agent 构建 prompt
+                for agent, context in batch:
+                    prompt = agent.study_block.build_prompt(context)
+                    prompts.append(prompt)
+                # 批量执行
+                batch_decisions = await agent.llm.acompletion_batch(prompts)
+                decisions.extend(batch_decisions)
+            # 应用决策
+            day_results = []
+            for idx, (agent, context) in enumerate(agent_contexts):
+                decision = decisions[idx] if idx < len(decisions) else ""
+                agent.study_block.update_from_decision(decision, context)
+                exam_score = None
+                if exam_label is not None:
+                    exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile)
+                row = {
                     "day": day,
                     "agent_id": agent.id,
                     "name": agent.name,
                     "decision": decision,
                     "daily_score": round(float(agent.custom_data_pool["score"]), 2),
-                    # backward compatibility
                     "score": round(float(agent.custom_data_pool["score"]), 2),
                     "mood": round(float(agent.custom_data_pool["mood"]), 4),
                     "anxiety_level": round(float(agent.custom_data_pool.get("anxiety_level", 0.5)), 4),
@@ -252,8 +310,41 @@ async def _run_timeline(
                     "exam_score": exam_score,
                     "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
                 }
+                day_results.append((agent, row))
+        else:
+            # 普通模式：逐个执行
+            async def _simulate_one(agent_ctx: tuple[StudentAgent, str]) -> tuple[StudentAgent, dict[str, Any]]:
+                agent, context = agent_ctx
+                decision = await agent.run(context)
+                exam_score = None
+                if exam_label is not None:
+                    exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile)
+
+                row = {
+                    "day": day,
+                    "agent_id": agent.id,
+                    "name": agent.name,
+                    "decision": decision,
+                    "daily_score": round(float(agent.custom_data_pool["score"]), 2),
+                    "score": round(float(agent.custom_data_pool["score"]), 2),
+                    "mood": round(float(agent.custom_data_pool["mood"]), 4),
+                    "anxiety_level": round(float(agent.custom_data_pool.get("anxiety_level", 0.5)), 4),
+                    "sleep_hours": round(float(agent.custom_data_pool.get("sleep_hours", 6.5)), 2),
+                    "study_hours": round(float(agent.custom_data_pool.get("study_hours", 8)), 2),
+                    "exam_label": exam_label,
+                    "exam_score": exam_score,
+                    "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
+                }
+                return agent, row
+
+            day_results = await _gather_with_limit(
+                [_simulate_one(ctx) for ctx in agent_contexts],
+                llm_max_concurrency,
             )
-            day_rows.append(daily[-1])
+
+        for agent, row in day_results:
+            daily.append(row)
+            day_rows.append(row)
 
             if rng.random() < env.peer_interaction_probability and len(agents) > 1:
                 peer = rng.choice([a for a in agents if a.id != agent.id])
@@ -395,6 +486,16 @@ async def run_two_timelines(
     environment_tuning = cfg.get("environment_tuning", {}) or {}
     score_model = cfg.get("score_model", {}) or {}
     llm = _build_llm(cfg)
+    llm_cfg = cfg.get("llm_request", {}) or {}
+    try:
+        llm_max_concurrency = max(1, int(llm_cfg.get("max_concurrency", 1)))
+    except Exception:
+        llm_max_concurrency = 1
+    llm_enable_batch = _to_bool(llm_cfg.get("enable_batch_requests", False))
+    try:
+        llm_batch_size = max(2, int(llm_cfg.get("batch_size", 4)))
+    except Exception:
+        llm_batch_size = 4
 
     print(
         "[HadWeKnown] run start:",
@@ -406,6 +507,8 @@ async def run_two_timelines(
         f"rng_seed={resolved_seed}",
         f"timeline_mode={timeline_mode}",
         f"llm_provider={getattr(llm, 'provider', 'unknown')}",
+        f"llm_max_concurrency={llm_max_concurrency}",
+        f"llm_batch={'enabled' if llm_enable_batch else 'disabled'}",
     )
 
     agents = _build_agents(config_dir, llm=llm, rng_seed=resolved_seed, score_model=score_model)
@@ -431,6 +534,9 @@ async def run_two_timelines(
             max_students_in_console=max_students_in_console,
             environment_tuning=environment_tuning,
             score_model=score_model,
+            llm_max_concurrency=llm_max_concurrency,
+            llm_enable_batch=llm_enable_batch,
+            llm_batch_size=llm_batch_size,
         )
 
     regrets: dict[str, dict[str, Any]] = {}
@@ -475,6 +581,9 @@ async def run_two_timelines(
             max_students_in_console=max_students_in_console,
             environment_tuning=environment_tuning,
             score_model=score_model,
+            llm_max_concurrency=llm_max_concurrency,
+            llm_enable_batch=llm_enable_batch,
+            llm_batch_size=llm_batch_size,
         )
 
     comparison = None
@@ -496,7 +605,10 @@ async def run_two_timelines(
                 output_dir / "figures",
             )
 
-    print(f"[HadWeKnown] llm_calls={getattr(llm, 'call_count', 'n/a')}")
+    print(
+        f"[HadWeKnown] llm_calls={getattr(llm, 'call_count', 'n/a')} "
+        f"llm_cache_hits={getattr(llm, 'cache_hits', 'n/a')}"
+    )
 
     return {
         "snapshot": str(snapshot_path),
@@ -510,6 +622,7 @@ async def run_two_timelines(
         "figures": [str(p) for p in figure_paths],
         "llm_provider": getattr(llm, "provider", "unknown"),
         "llm_calls": getattr(llm, "call_count", 0),
+        "llm_stats": llm.stats() if hasattr(llm, "stats") else {},
     }
 
 
