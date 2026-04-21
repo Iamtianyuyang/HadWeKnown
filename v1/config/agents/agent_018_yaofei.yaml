@@ -1,0 +1,19 @@
+id: agent_018
+name: 姚菲
+type: Citizen
+profile:
+  archetype: 家庭负担型
+  background: 放学后要帮忙照顾弟妹，学习时间受限
+  goal: 考上省内重点
+  core_conflict: 时间被切碎，难形成长时专注
+  personality:
+    drive: 0.77
+    anxiety: 0.67
+    social: 0.41
+    resilience: 0.63
+data_pool:
+  score: 535
+  mood: 0.49
+  study_hours: 5
+  day: 0
+  future_memory: null

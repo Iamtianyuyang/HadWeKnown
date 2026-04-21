@@ -1,0 +1,19 @@
+id: agent_019
+name: 韩川
+type: Citizen
+profile:
+  archetype: 波动型天赋
+  background: 考试时好时坏，发挥不稳定
+  goal: 稳定进211
+  core_conflict: 心态起伏大，关键题容易失误
+  personality:
+    drive: 0.71
+    anxiety: 0.69
+    social: 0.46
+    resilience: 0.52
+data_pool:
+  score: 575
+  mood: 0.54
+  study_hours: 7
+  day: 0
+  future_memory: null

@@ -1,0 +1,19 @@
+id: agent_014
+name: 谢安然
+type: Citizen
+profile:
+  archetype: 完美主义
+  background: 常因追求完美导致效率下降
+  goal: 冲刺985
+  core_conflict: 细节纠结过多，节奏容易乱
+  personality:
+    drive: 0.84
+    anxiety: 0.72
+    social: 0.33
+    resilience: 0.55
+data_pool:
+  score: 615
+  mood: 0.56
+  study_hours: 9
+  day: 0
+  future_memory: null

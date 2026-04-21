@@ -1,0 +1,78 @@
+# v1/config/simulation.example.yaml
+# 复制为 v1/config/simulation.yaml 后，填入真实密钥
+
+llm_request:
+  # 已生效：request_type=openai 会真实调用 LLM API
+  # 可选值：openai / rule_based
+  request_type: openai
+  # pytest 下默认不调用真实 API（可选参数）
+  disable_api_under_pytest: true
+  # 若确实需要在 pytest 中验证真实 API，可显式打开
+  allow_openai_under_pytest: false
+  api_key: ${AGENTSOCIETY_LLM_API_KEY}
+  base_url: ${AGENTSOCIETY_LLM_API_BASE}
+  model: ${AGENTSOCIETY_LLM_MODEL}
+  temperature: 0.7
+  max_tokens: 512
+  timeout_seconds: 30
+
+experiment:
+  id: had_we_known_timeline_a
+  name: "Had We Known"
+  description: "高考前一年，带记忆回溯实验"
+
+environment:
+  type: text
+  description: "高三教室环境，距高考365天"
+
+run:
+  # 以下参数均已生效
+  # 学年起始日期（用于在 context 中显示真实日期与周几）
+  start_date: "2024-08-01"
+  # 仿真时间范围（按 day 索引）
+  start_day: 0
+  end_day: 364
+  # 可选：如果不填 end_day，可用 steps 控制时长
+  steps: 365
+  # 回溯点（Timeline B 从这个 day 重新开始）
+  rewind_day: 0
+  # 每次 agent 决策后的等待时间（秒），用于控制 API 请求频率
+  request_interval_seconds: 0.0
+  # 随机种子（可复现实验）
+  rng_seed: 42
+
+  # 每个 timeline 是否打印逐日明细日志
+  verbose_daily_log: true
+  # 每日最多打印多少个学生（null = 全部）
+  max_students_in_console: null
+  # 是否输出图表与报告
+  enable_report: true
+  enable_figures: true
+  # 仅跑 A/B 某一条时间线（both/a/b）
+  timeline_mode: both
+
+environment_tuning:
+  # 以下参数均已生效
+  # 休假与事件触发概率调节
+  peer_interaction_probability: 0.10
+  breakdown_probability_base: 0.05
+  breakthrough_probability_base: 0.03
+  # 家庭压力事件触发间隔
+  family_pressure_interval_days: 60
+  # 月考触发间隔（天）
+  monthly_exam_interval_days: 30
+
+score_model:
+  # 以下参数均已生效
+  # 日常分数变化模型
+  score_min: 200
+  score_max: 750
+  daily_noise_sigma: 0.5
+  mood_weight: 0.6
+  method_weight: 0.4
+  anxiety_penalty_scale: 0.7
+  # 考试分数模型
+  exam_noise_sigma: 8.0
+  gaokao_bonus: 8.0
+  gaokao_noise_scale: 0.7
+  gaokao_anxiety_scale: 0.75

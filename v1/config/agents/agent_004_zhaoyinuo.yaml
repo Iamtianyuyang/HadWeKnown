@@ -1,0 +1,19 @@
+id: agent_004
+name: 赵一诺
+type: Citizen
+profile:
+  archetype: 稳定型选手
+  background: 父母教师，学习计划严谨，执行力强
+  goal: 冲刺浙大
+  core_conflict: 计划性强但应变能力一般
+  personality:
+    drive: 0.82
+    anxiety: 0.52
+    social: 0.35
+    resilience: 0.72
+data_pool:
+  score: 605
+  mood: 0.62
+  study_hours: 8
+  day: 0
+  future_memory: null

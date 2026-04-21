@@ -1,0 +1,19 @@
+id: agent_006
+name: 周可
+type: Citizen
+profile:
+  archetype: 慢热型
+  background: 单亲家庭，习惯自己扛压力
+  goal: 考上省内一本
+  core_conflict: 遇到低谷会自我怀疑
+  personality:
+    drive: 0.74
+    anxiety: 0.63
+    social: 0.3
+    resilience: 0.64
+data_pool:
+  score: 545
+  mood: 0.51
+  study_hours: 7
+  day: 0
+  future_memory: null

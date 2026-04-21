@@ -1,0 +1,19 @@
+id: agent_012
+name: 梁雨薇
+type: Citizen
+profile:
+  archetype: 文科强者
+  background: 文综突出，数学薄弱
+  goal: 考上重点法学院
+  core_conflict: 害怕数学拖垮总分
+  personality:
+    drive: 0.73
+    anxiety: 0.57
+    social: 0.55
+    resilience: 0.66
+data_pool:
+  score: 570
+  mood: 0.6
+  study_hours: 7
+  day: 0
+  future_memory: null

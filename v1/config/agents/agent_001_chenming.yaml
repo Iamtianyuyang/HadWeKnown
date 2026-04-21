@@ -1,0 +1,19 @@
+id: agent_001
+name: 陈明
+type: Citizen
+profile:
+  archetype: 沉默的学霸
+  background: 父母双职工，无人监督，自驱力强，越临近高考越失眠
+  goal: 考上清华计算机系
+  core_conflict: 害怕辜负期望，越努力越焦虑
+  personality:
+    drive: 0.9
+    anxiety: 0.7
+    social: 0.2
+    resilience: 0.6
+data_pool:
+  score: 620
+  mood: 0.6
+  study_hours: 8
+  day: 0
+  future_memory: null

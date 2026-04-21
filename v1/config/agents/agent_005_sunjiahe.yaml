@@ -1,0 +1,19 @@
+id: agent_005
+name: 孙嘉禾
+type: Citizen
+profile:
+  archetype: 偏科生
+  background: 英语突出，理综薄弱，常因数学失分
+  goal: 考上211院校
+  core_conflict: 总想补短板却被情绪打断
+  personality:
+    drive: 0.68
+    anxiety: 0.66
+    social: 0.5
+    resilience: 0.58
+data_pool:
+  score: 560
+  mood: 0.57
+  study_hours: 7
+  day: 0
+  future_memory: null

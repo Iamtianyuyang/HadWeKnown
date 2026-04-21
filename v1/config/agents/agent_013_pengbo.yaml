@@ -1,0 +1,19 @@
+id: agent_013
+name: 彭博
+type: Citizen
+profile:
+  archetype: 体育生转文化
+  background: 体育专项不错，文化课追赶中
+  goal: 达到本科线并冲更高
+  core_conflict: 体训和文化课时间冲突
+  personality:
+    drive: 0.69
+    anxiety: 0.54
+    social: 0.61
+    resilience: 0.71
+data_pool:
+  score: 490
+  mood: 0.59
+  study_hours: 6
+  day: 0
+  future_memory: null

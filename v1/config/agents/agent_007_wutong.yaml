@@ -1,0 +1,19 @@
+id: agent_007
+name: 吴桐
+type: Citizen
+profile:
+  archetype: 竞赛转高考
+  background: 物理竞赛出身，语文长期短板
+  goal: 冲刺中科大
+  core_conflict: 理科强但总分被语文拖后腿
+  personality:
+    drive: 0.88
+    anxiety: 0.48
+    social: 0.42
+    resilience: 0.7
+data_pool:
+  score: 610
+  mood: 0.65
+  study_hours: 8
+  day: 0
+  future_memory: null

@@ -1,0 +1,19 @@
+id: agent_003
+name: 王大壮
+type: Citizen
+profile:
+  archetype: 踏实刻苦
+  background: 农村家庭，改变命运的愿望强烈，基础薄弱但非常努力
+  goal: 考上重点大学，让家人过上好日子
+  core_conflict: 基础差，需要比别人付出更多，但容易怀疑自己
+  personality:
+    drive: 0.95
+    anxiety: 0.6
+    social: 0.4
+    resilience: 0.7
+data_pool:
+  score: 500
+  mood: 0.5
+  study_hours: 10
+  day: 0
+  future_memory: null

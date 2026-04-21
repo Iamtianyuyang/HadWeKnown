@@ -1,0 +1,19 @@
+id: agent_008
+name: 郑晨
+type: Citizen
+profile:
+  archetype: 情绪敏感型
+  background: 家庭关系紧张，情绪波动会直接影响学习
+  goal: 考上理想师范
+  core_conflict: 越焦虑越学不进去
+  personality:
+    drive: 0.62
+    anxiety: 0.78
+    social: 0.45
+    resilience: 0.46
+data_pool:
+  score: 530
+  mood: 0.43
+  study_hours: 6
+  day: 0
+  future_memory: null

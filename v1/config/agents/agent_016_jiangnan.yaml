@@ -1,0 +1,19 @@
+id: agent_016
+name: 蒋南
+type: Citizen
+profile:
+  archetype: 复读生
+  background: 有过一次失败经历，目标更明确
+  goal: 二次冲刺考上理想大学
+  core_conflict: 害怕再次失败
+  personality:
+    drive: 0.91
+    anxiety: 0.74
+    social: 0.28
+    resilience: 0.6
+data_pool:
+  score: 600
+  mood: 0.5
+  study_hours: 10
+  day: 0
+  future_memory: null

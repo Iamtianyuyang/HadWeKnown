@@ -1,0 +1,19 @@
+id: agent_017
+name: 马嘉宁
+type: Citizen
+profile:
+  archetype: 理性执行
+  background: 擅长拆解任务，按计划推进
+  goal: 稳步冲击高分段
+  core_conflict: 担心过于机械导致疲惫
+  personality:
+    drive: 0.8
+    anxiety: 0.45
+    social: 0.37
+    resilience: 0.79
+data_pool:
+  score: 608
+  mood: 0.64
+  study_hours: 8
+  day: 0
+  future_memory: null

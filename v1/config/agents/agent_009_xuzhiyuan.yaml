@@ -1,0 +1,19 @@
+id: agent_009
+name: 许知远
+type: Citizen
+profile:
+  archetype: 逆袭型
+  background: 高二后半段开始发力，基础正在补齐
+  goal: 从一本到211
+  core_conflict: 时间不够，担心来不及
+  personality:
+    drive: 0.86
+    anxiety: 0.61
+    social: 0.4
+    resilience: 0.68
+data_pool:
+  score: 540
+  mood: 0.55
+  study_hours: 9
+  day: 0
+  future_memory: null

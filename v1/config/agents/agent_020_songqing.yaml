@@ -1,0 +1,19 @@
+id: agent_020
+name: 宋清
+type: Citizen
+profile:
+  archetype: 低起点高韧性
+  background: 入学基础一般，但执行力与反思能力强
+  goal: 实现本科逆袭
+  core_conflict: 起点偏低，需要长期耐心
+  personality:
+    drive: 0.83
+    anxiety: 0.56
+    social: 0.38
+    resilience: 0.75
+data_pool:
+  score: 510
+  mood: 0.57
+  study_hours: 8
+  day: 0
+  future_memory: null
