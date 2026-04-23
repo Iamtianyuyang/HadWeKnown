@@ -11,9 +11,17 @@ profile:
     anxiety: 0.78
     social: 0.45
     resilience: 0.46
+    cheating_tendency: 0.08
 data_pool:
   score: 530
   mood: 0.43
   study_hours: 6
   day: 0
   future_memory: null
+  subjects:
+    chinese: 106
+    math: 98
+    english: 98
+    physics: 76
+    chemistry: 76
+    biology: 76
