@@ -295,6 +295,23 @@ async def _run_timeline(
                 exam_score = None
                 if exam_label is not None:
                     exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile)
+                # Build new fields from new modules
+                subject_scores = None
+                if hasattr(agent, "subject_manager"):
+                    subject_scores = agent.subject_manager.to_dict()
+                cheating_result = None
+                if exam_label is not None and hasattr(env, "exam_events"):
+                    che = env.exam_events.check_cheating(agent.profile, agent.custom_data_pool, exam_label, "total")
+                    if che.cheat_type is not None:
+                        cheating_result = {
+                            "cheat_type": che.cheat_type,
+                            "was_caught": che.was_caught,
+                            "score_bonus": round(che.score_bonus, 1),
+                        }
+                emotional_valence = 0.0
+                if hasattr(agent.memory, "emotional_index"):
+                    vals = [e.emotional_valence for e in agent.memory.window[-5:]]
+                    emotional_valence = round(sum(vals) / max(len(vals), 1), 3)
                 row = {
                     "day": day,
                     "agent_id": agent.id,
@@ -309,6 +326,9 @@ async def _run_timeline(
                     "exam_label": exam_label,
                     "exam_score": exam_score,
                     "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
+                    "subject_scores": subject_scores,
+                    "cheating_result": cheating_result,
+                    "emotional_valence": emotional_valence,
                 }
                 day_results.append((agent, row))
         else:
@@ -320,6 +340,22 @@ async def _run_timeline(
                 if exam_label is not None:
                     exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile)
 
+                subject_scores = None
+                if hasattr(agent, "subject_manager"):
+                    subject_scores = agent.subject_manager.to_dict()
+                cheating_result = None
+                if exam_label is not None and hasattr(env, "exam_events"):
+                    che = env.exam_events.check_cheating(agent.profile, agent.custom_data_pool, exam_label, "total")
+                    if che.cheat_type is not None:
+                        cheating_result = {
+                            "cheat_type": che.cheat_type,
+                            "was_caught": che.was_caught,
+                            "score_bonus": round(che.score_bonus, 1),
+                        }
+                emotional_valence = 0.0
+                if hasattr(agent.memory, "emotional_index"):
+                    vals = [e.emotional_valence for e in agent.memory.window[-5:]]
+                    emotional_valence = round(sum(vals) / max(len(vals), 1), 3)
                 row = {
                     "day": day,
                     "agent_id": agent.id,
@@ -334,6 +370,9 @@ async def _run_timeline(
                     "exam_label": exam_label,
                     "exam_score": exam_score,
                     "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
+                    "subject_scores": subject_scores,
+                    "cheating_result": cheating_result,
+                    "emotional_valence": emotional_valence,
                 }
                 return agent, row
 
