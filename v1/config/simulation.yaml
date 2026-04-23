@@ -1,0 +1,84 @@
+llm_request:
+  request_type: openai
+  disable_api_under_pytest: true
+  allow_openai_under_pytest: false
+  api_key: Uj8PCZu3tqLhZLCDdw-_uPhf-eTmsUTS8vZVRPNYHl0
+  base_url: https://zhenze-huhehaote.cmecloud.cn/api/coding/v1
+  model: cm-code-latest
+  temperature: 0.7
+  max_tokens: 512
+  timeout_seconds: 30
+  max_concurrency: 8
+  max_retries: 3
+  retry_base_seconds: 0.5
+  retry_max_seconds: 4.0
+  enable_response_cache: true
+  cache_max_entries: 1000
+  cache_semantic_key: true
+  enable_batch_requests: false
+  batch_size: 1
+  batch_format: json
+  circuit_failure_threshold: 5
+  circuit_recovery_timeout: 30.0
+  rate_limit_max_tokens: 20
+  rate_limit_refill_rate: 5.0
+  request_timeout_soft: 10.0
+  enable_concurrency_limit: true
+  max_concurrent_requests: 8
+experiment:
+  id: had_we_known_timeline_a
+  name: 若知如此
+  description: 高考前一年，带记忆回溯实验
+environment:
+  type: text
+  description: 高三教室环境，距高考365天
+run:
+  start_date: '2024-08-01'
+  start_day: 0
+  end_day: 10
+  steps: 365
+  rewind_day: 5
+  request_interval_seconds: 0.0
+  rng_seed: 42
+  verbose_daily_log: true
+  max_students_in_console: null
+  enable_report: true
+  enable_figures: true
+  timeline_mode: both
+environment_tuning:
+  peer_interaction_probability: 0.1
+  breakdown_probability_base: 0.05
+  breakthrough_probability_base: 0.03
+  family_pressure_interval_days: 60
+  monthly_exam_interval_days: 30
+score_model:
+  score_min: 200
+  score_max: 750
+  daily_noise_sigma: 0.5
+  mood_weight: 0.6
+  method_weight: 0.4
+  anxiety_penalty_scale: 0.7
+  exam_noise_sigma: 8.0
+  gaokao_bonus: 8.0
+  gaokao_noise_scale: 0.7
+  gaokao_anxiety_scale: 0.75
+
+subjects:
+  type: science
+  names: [chinese, math, english, physics, chemistry, biology]
+  max_scores: {chinese: 150, math: 150, english: 150, physics: 100, chemistry: 100, biology: 100}
+
+cheating_model:
+  enable: true
+  types: [peek, note_pass, phone_search, leaked_paper]
+
+super_performance_model:
+  enable: true
+  retraction_ratio: 0.6
+
+memory:
+  window_size: 30
+  compression_interval: 30
+  recent_inject_count: 5
+  enable_emotional_index: true
+  trajectory_sample_weekly: true
