@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 import random
 
+from v1.blocks.exam_events import ExamEvents
+
 
 class HighSchoolEnvironment:
     KEY_EVENTS = {
@@ -49,6 +51,7 @@ class HighSchoolEnvironment:
         self.family_pressure_interval_days = int(tuning.get("family_pressure_interval_days", 60))
         self.monthly_exam_interval_days = int(tuning.get("monthly_exam_interval_days", 30))
         self.score_model = score_model or {}
+        self.exam_events = ExamEvents(rng_seed=rng_seed)
 
     async def get_context(
         self,
@@ -170,23 +173,83 @@ class HighSchoolEnvironment:
     def is_exam_day(self, day: int) -> bool:
         return day in self.EXAM_DAYS
 
-    def simulate_exam_score(self, pool: dict, day: int, profile: dict | None = None) -> float:
-        """
-        生成当天考试分数（单次成绩，不写回池子，不累计）。
-        """
+    def simulate_exam_score(self, pool: dict, day: int, profile: dict | None = None, subject_manager=None) -> float:
+        if subject_manager is None:
+            return self._simulate_exam_score_legacy(pool, day, profile)
+
+        from v1.blocks.subject_manager import SubjectManager
+
+        mood = float(pool.get("mood", 0.5))
+        anxiety = float(pool.get("anxiety_level", 0.5))
+        sleep_hours = float(pool.get("sleep_hours", 6.5))
+        drive = float(((profile or {}).get("personality", {}) or {}).get("drive", 0.5))
+        exam_label = self.EXAM_DAYS.get(day, "")
+
+        anxiety_history = pool.get("_anxiety_history", [])
+        if anxiety_history:
+            recent = anxiety_history[-7:]
+            volatility = abs(anxiety - (sum(recent) / len(recent)))
+        else:
+            volatility = 0.0
+
+        subject_scores: dict[str, float] = {}
+
+        for subject in SubjectManager.SUBJECTS:
+            subj = subject_manager.subjects[subject]
+            base = subj.score
+            mood_bonus = (mood - 0.5) * float(self.score_model.get("exam_mood_bonus_scale", 12))
+            anxiety_penalty = max(0.0, anxiety - 0.55) * float(self.score_model.get("exam_anxiety_penalty_scale", 20))
+            sleep_bonus = -10 if sleep_hours < 5.5 else (3 if sleep_hours >= 7.0 else 0)
+            drive_bonus = (drive - 0.5) * 6
+            noise = self._rng.gauss(0, float(self.score_model.get("exam_noise_sigma", 8.0)))
+
+            if day == 365:
+                anxiety_penalty *= 0.75
+                noise *= 0.7
+                drive_bonus += 3
+                base += 8
+
+            exam_score = base + mood_bonus - anxiety_penalty + sleep_bonus + drive_bonus + noise
+
+            cheating_result = self.exam_events.check_cheating(profile, pool, exam_label, subject)
+            if cheating_result.cheat_type and not cheating_result.was_caught:
+                exam_score += cheating_result.score_bonus
+            if cheating_result.was_caught:
+                exam_score = max(0, exam_score - cheating_result.consequences.get("score_penalty", cheating_result.consequences.get("penalty", 0)))
+                self.exam_events.apply_consequences(pool, cheating_result, profile)
+
+            super_result = self.exam_events.check_super_performance(profile, pool, subject)
+            if super_result:
+                exam_score += super_result.bonus
+                pool["_super_bonus_pending_retraction"] = super_result.bonus * 0.6
+
+            if "_super_bonus_pending_retraction" in pool:
+                exam_score -= pool.pop("_super_bonus_pending_retraction")
+
+            anxiety_vol_penalty = volatility * 10
+            exam_score -= anxiety_vol_penalty
+
+            exam_score = max(0, min(subj.max_score, exam_score))
+            subject_scores[subject] = round(exam_score, 1)
+
+        pool["exam_subject_scores"] = subject_scores
+        total = sum(subject_scores.values())
+        score_min = float(self.score_model.get("score_min", 200.0))
+        score_max = float(self.score_model.get("score_max", 750.0))
+        return round(max(score_min, min(score_max, total)), 1)
+
+    def _simulate_exam_score_legacy(self, pool: dict, day: int, profile: dict | None = None) -> float:
         base = float(pool.get("score", 500.0))
         mood = float(pool.get("mood", 0.5))
         anxiety = float(pool.get("anxiety_level", 0.5))
         sleep_hours = float(pool.get("sleep_hours", 6.5))
         drive = float(((profile or {}).get("personality", {}) or {}).get("drive", 0.5))
 
-        # 考试发挥波动：焦虑和睡眠影响很大
         mood_bonus = (mood - 0.5) * float(self.score_model.get("exam_mood_bonus_scale", 12))
         anxiety_penalty = max(0.0, anxiety - 0.55) * float(self.score_model.get("exam_anxiety_penalty_scale", 20))
         sleep_bonus = -10 if sleep_hours < 5.5 else (3 if sleep_hours >= 7.0 else 0)
         drive_bonus = (drive - 0.5) * 6
         noise = self._rng.gauss(0, float(self.score_model.get("exam_noise_sigma", 8.0)))
-        # 高考：题目相对更标准，发挥更稳定，且通常有一定正向加成
         if day == 365:
             anxiety_penalty *= float(self.score_model.get("gaokao_anxiety_scale", 0.75))
             noise *= float(self.score_model.get("gaokao_noise_scale", 0.7))
