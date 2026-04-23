@@ -45,7 +45,20 @@ v1/blocks/subject_manager.py
 
 ### 2.3 数据结构
 
+```
+SubjectState:
+  score: float       # 当前分数（0~满分）
+  max_score: float   # 满分值
+  ability: float     # 能力值(0-1)，决定分数天花板和学习效率
+  is_weak: bool      # 是否被标记为弱科
+  daily_delta: float # 当日变化量（用于诊断）
 
+SubjectManager:
+  SUBJECTS = [chinese, math, english, physics, chemistry, biology]
+  MAX_SCORES = {chinese: 150, math: 150, english: 150, physics: 100, chemistry: 100, biology: 100}
+  GROWTH_RATES = {chinese: 0.6, math: 1.0, english: 0.7, physics: 0.85, chemistry: 0.8, biology: 0.9}
+  MATTHEW_EFFECT = {chinese: 0.3, math: 0.8, english: 0.4, physics: 0.6, chemistry: 0.5, biology: 0.4}
+```
 
 ### 2.4 核心逻辑
 
