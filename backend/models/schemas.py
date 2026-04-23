@@ -17,6 +17,10 @@ class AgentState(BaseModel):
     anxiety_level: Optional[float] = None
     sleep_hours: Optional[float] = None
     entertainment_activity: Optional[str] = None
+    subject_scores: Optional[dict] = None
+    weak_subjects: Optional[list[str]] = None
+    cheating_result: Optional[dict] = None
+    emotional_valence: Optional[float] = None
     day: int
     last_decision: Optional[str] = None
     future_memory: Optional[str] = None

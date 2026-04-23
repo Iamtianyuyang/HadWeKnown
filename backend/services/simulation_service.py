@@ -48,6 +48,7 @@ class SimulationService:
         }
         self.current_speed = "normal"
         self.pause_flag = False
+        self.step_once_budget = 0
         self.task: asyncio.Task | None = None
 
         self.agents: list[StudentAgent] = []
@@ -767,8 +768,13 @@ class SimulationService:
         }
 
         for day in range(start_day, end_day + 1):
-            while self.pause_flag:
+            while self.pause_flag and self.step_once_budget <= 0:
                 await asyncio.sleep(0.2)
+            single_step_mode = False
+            if self.pause_flag and self.step_once_budget > 0:
+                self.step_once_budget -= 1
+                single_step_mode = True
+                self.sim_state["status"] = "running"
 
             self.sim_state["current_day"] = day
             self.sim_state["timeline"] = timeline
@@ -845,6 +851,22 @@ class SimulationService:
                         "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
                     }
 
+                    # New fields from redesigned system
+                    subject_scores = None
+                    weak_subjects = None
+                    if hasattr(agent, 'subject_manager') and agent.subject_manager:
+                        subject_scores = agent.subject_manager.to_dict()
+                        weak_subjects = agent.subject_manager.get_weak_subjects()
+
+                    cheating_result = None
+                    emotional_valence = None
+                    if 'subject_scores' in row:
+                        # Already handled in run.py
+                        subject_scores = row.get('subject_scores')
+                        weak_subjects = [k for k, v in (subject_scores or {}).items() if v.get('is_weak')]
+                        cheating_result = row.get('cheating_result')
+                        emotional_valence = row.get('emotional_valence')
+
                     state = AgentState(
                         id=agent.id,
                         name=agent.name,
@@ -860,6 +882,10 @@ class SimulationService:
                         day=day,
                         last_decision=decision,
                         future_memory=row["future_memory"],
+                        subject_scores=subject_scores,
+                        weak_subjects=weak_subjects,
+                        cheating_result=cheating_result,
+                        emotional_valence=emotional_valence,
                     )
                     agent_results.append((agent, row, state))
             else:
@@ -891,6 +917,22 @@ class SimulationService:
                         "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
                     }
 
+                    # New fields from redesigned system
+                    subject_scores = None
+                    weak_subjects = None
+                    if hasattr(agent, 'subject_manager') and agent.subject_manager:
+                        subject_scores = agent.subject_manager.to_dict()
+                        weak_subjects = agent.subject_manager.get_weak_subjects()
+
+                    cheating_result = None
+                    emotional_valence = None
+                    if 'subject_scores' in row:
+                        # Already handled in run.py
+                        subject_scores = row.get('subject_scores')
+                        weak_subjects = [k for k, v in (subject_scores or {}).items() if v.get('is_weak')]
+                        cheating_result = row.get('cheating_result')
+                        emotional_valence = row.get('emotional_valence')
+
                     state = AgentState(
                         id=agent.id,
                         name=agent.name,
@@ -906,6 +948,10 @@ class SimulationService:
                         day=day,
                         last_decision=decision,
                         future_memory=row["future_memory"],
+                        subject_scores=subject_scores,
+                        weak_subjects=weak_subjects,
+                        cheating_result=cheating_result,
+                        emotional_valence=emotional_valence,
                     )
                     return agent, row, state
 
@@ -969,6 +1015,15 @@ class SimulationService:
 
             env.advance()
             await asyncio.sleep(self.SPEED_DELAY.get(self.current_speed, 0.0))
+            if single_step_mode and day < end_day:
+                self.pause_flag = True
+                self.sim_state["status"] = "paused"
+                self._push_log(
+                    "info",
+                    f"单步执行完成，已暂停（下一天: {day + 1}）",
+                    timeline=timeline,
+                    day=day,
+                )
 
         final = []
         for agent in self.agents:
@@ -1152,19 +1207,33 @@ class SimulationService:
 
     def pause(self) -> dict[str, str]:
         self.pause_flag = True
+        self.step_once_budget = 0
         self.sim_state["status"] = "paused"
         self._push_log("warn", "模拟已暂停")
         return {"message": "已暂停"}
 
     def resume(self) -> dict[str, str]:
         self.pause_flag = False
+        self.step_once_budget = 0
         self.sim_state["status"] = "running"
         self._push_log("info", "模拟已恢复")
         return {"message": "已恢复"}
 
+    def step_once(self) -> dict[str, str]:
+        if not self.task or self.task.done():
+            return {"message": "当前没有运行中的模拟，无法单步"}
+        if self.sim_state.get("status") != "paused":
+            return {"message": "请先暂停后再单步"}
+        self.pause_flag = True
+        self.step_once_budget = 1
+        self.sim_state["status"] = "running"
+        self._push_log("info", "收到单步请求，准备推进一天")
+        return {"message": "单步执行已触发"}
+
     def stop(self) -> dict[str, str]:
         if self.task and not self.task.done():
             self.pause_flag = False
+            self.step_once_budget = 0
             self.task.cancel()
             self.sim_state["status"] = "stopped"
             self._push_log("warn", "模拟已停止", day=self.sim_state.get("current_day"))
@@ -1172,6 +1241,7 @@ class SimulationService:
             return {"message": "已停止当前模拟"}
         if self.sim_state.get("status") == "paused":
             self.pause_flag = False
+            self.step_once_budget = 0
             self.sim_state["status"] = "stopped"
             self._push_log("warn", "模拟已停止", day=self.sim_state.get("current_day"))
             clear_log_context()
@@ -1181,6 +1251,7 @@ class SimulationService:
 
     def reset(self) -> dict[str, str]:
         self.pause_flag = False
+        self.step_once_budget = 0
         self.sim_state.update({"status": "idle", "timeline": "A", "current_day": 0})
         self.latest_day_update = None
         self.logs = []
