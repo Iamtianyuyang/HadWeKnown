@@ -458,6 +458,7 @@ async def _run_timeline(
             final_exam_score = gaokao_row["exam_score"] if gaokao_row is not None else exam_rows[-1]["exam_score"]
         avg_exam_score = round(sum(float(r["exam_score"]) for r in exam_rows) / len(exam_rows), 2) if exam_rows else None
         day_180 = next((r["decision"] for r in rows if r["day"] == 180), "")
+        last_row = rows[-1] if rows else {}
         final.append(
             {
                 "agent_id": agent.id,
@@ -470,6 +471,8 @@ async def _run_timeline(
                 "avg_mood": round(avg_mood, 4),
                 "decision_day_180": day_180,
                 "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
+                "subject_scores": last_row.get("subject_scores"),
+                "cheating_result": last_row.get("cheating_result"),
             }
         )
 
