@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from math import pi
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -11,6 +12,54 @@ def _group_daily_by_agent(daily: list[dict]) -> dict[str, list[dict]]:
     for row in daily:
         grouped.setdefault(row["agent_id"], []).append(row)
     return grouped
+
+
+def render_subject_radar_chart(by_a_final: dict, by_b_final: dict, output_dir: str | Path) -> Path | None:
+    subjects = ["chinese", "math", "english", "physics", "chemistry", "biology"]
+
+    scores_a: dict[str, list[float]] = {s: [] for s in subjects}
+    scores_b: dict[str, list[float]] = {s: [] for s in subjects}
+
+    for aid in by_a_final:
+        if aid not in by_b_final:
+            continue
+        subj_a = by_a_final[aid].get("subject_scores")
+        subj_b = by_b_final[aid].get("subject_scores")
+        if not subj_a or not subj_b:
+            continue
+        for s in subjects:
+            if s in subj_a and isinstance(subj_a[s], dict) and "score" in subj_a[s]:
+                scores_a[s].append(float(subj_a[s]["score"]))
+            if s in subj_b and isinstance(subj_b[s], dict) and "score" in subj_b[s]:
+                scores_b[s].append(float(subj_b[s]["score"]))
+
+    if not any(scores_a[s] for s in subjects):
+        return None
+
+    avg_a = [sum(scores_a[s]) / len(scores_a[s]) if scores_a[s] else 0 for s in subjects]
+    avg_b = [sum(scores_b[s]) / len(scores_b[s]) if scores_b[s] else 0 for s in subjects]
+
+    angles = [n / float(len(subjects)) * 2 * pi for n in range(len(subjects))]
+    angles += angles[:1]
+    avg_a += avg_a[:1]
+    avg_b += avg_b[:1]
+
+    fig, ax = plt.subplots(figsize=(6, 6), subplot_kw=dict(polar=True))
+    ax.plot(angles, avg_a, "o-", linewidth=2, label="Timeline A", color="#4e79a7")
+    ax.fill(angles, avg_a, alpha=0.15, color="#4e79a7")
+    ax.plot(angles, avg_b, "o-", linewidth=2, label="Timeline B", color="#f28e2b")
+    ax.fill(angles, avg_b, alpha=0.15, color="#f28e2b")
+
+    ax.set_xticks(angles[:-1])
+    ax.set_xticklabels(subjects)
+    ax.set_title("Subject Radar: A vs B")
+    ax.legend(loc="upper right", bbox_to_anchor=(1.3, 1.1))
+
+    path = Path(output_dir) / "subject_radar.png"
+    plt.tight_layout()
+    plt.savefig(path, dpi=140)
+    plt.close()
+    return path
 
 
 def render_figures(timeline_a_path: str | Path, timeline_b_path: str | Path, comparison_path: str | Path, output_dir: str | Path) -> list[Path]:
@@ -72,4 +121,10 @@ def render_figures(timeline_a_path: str | Path, timeline_b_path: str | Path, com
     plt.savefig(heat_path, dpi=140)
     plt.close()
 
-    return [score_path, bar_path, heat_path]
+    # 4) 学科雷达图
+    radar_path = render_subject_radar_chart(by_a_final, by_b_final, out)
+
+    paths = [score_path, bar_path, heat_path]
+    if radar_path is not None:
+        paths.append(radar_path)
+    return paths

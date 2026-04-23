@@ -72,6 +72,13 @@ def compare_timelines(timeline_a_path: str | Path, timeline_b_path: str | Path, 
         if paradox_case:
             paradox += 1
 
+        subject_deltas = {}
+        if row_a.get("subject_scores") and row_b.get("subject_scores"):
+            for subj in row_a["subject_scores"]:
+                s_a = row_a["subject_scores"][subj].get("score", 0)
+                s_b = row_b["subject_scores"][subj].get("score", 0)
+                subject_deltas[subj] = round(s_b - s_a, 2)
+
         rows.append(
             {
                 "agent_id": aid,
@@ -86,6 +93,11 @@ def compare_timelines(timeline_a_path: str | Path, timeline_b_path: str | Path, 
                 "mood_average_delta": round(row_b["avg_mood"] - row_a["avg_mood"], 4),
                 "decision_change": row_a["decision_day_180"] != row_b["decision_day_180"],
                 "paradox_case": paradox_case,
+                "subject_deltas": subject_deltas,
+                "subject_scores_a": row_a.get("subject_scores"),
+                "subject_scores_b": row_b.get("subject_scores"),
+                "cheating_result_a": row_a.get("cheating_result"),
+                "cheating_result_b": row_b.get("cheating_result"),
             }
         )
 
