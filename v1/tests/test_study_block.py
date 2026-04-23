@@ -1,4 +1,6 @@
 from v1.blocks.study_block import StudyBlock, StudyBlockParams
+from v1.blocks.subject_manager import SubjectManager
+from v1.memory.episodic_memory import EpisodicMemory
 
 
 class DummyLLM:
@@ -20,7 +22,14 @@ class DummyAgent:
             "study_hours": 8,
             "day": 0,
             "future_memory": "",
+            "anxiety_level": 0.5,
+            "sleep_hours": 6.5,
+            "subjects": {},
         }
+        self.subject_manager = SubjectManager(total_score=620.0)
+        self.custom_data_pool["score"] = self.subject_manager.total_score()
+        self.custom_data_pool["subjects"] = self.subject_manager.to_dict()
+        self.memory = EpisodicMemory(window_size=30)
 
 
 def test_study_block_updates_pool(asyncio_run):

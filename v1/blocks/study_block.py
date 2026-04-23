@@ -42,6 +42,22 @@ class StudyBlock:
         future_mem = pool.get("future_memory") or ""
         future_section = f"\n【来自未来的记忆】\n{future_mem}" if future_mem else ""
 
+        subject_section = ""
+        if hasattr(self.agent, 'subject_manager') and self.agent.subject_manager:
+            sm = self.agent.subject_manager
+            subject_lines = []
+            for name in sm.SUBJECTS:
+                s = sm.subjects[name]
+                weak_mark = " [弱科]" if s.is_weak else ""
+                subject_lines.append(f"  {name}: {s.score:.1f}/{s.max_score}{weak_mark}")
+            subject_section = "\n各科状态：\n" + "\n".join(subject_lines) + "\n"
+
+        mem_section = ""
+        if hasattr(self.agent, 'memory') and hasattr(self.agent.memory, 'build_context_for_prompt'):
+            mem_context = self.agent.memory.build_context_for_prompt(context)
+            if mem_context:
+                mem_section = f"\n{mem_context}\n"
+
         return (
             f"你是{profile['name']}，{profile.get('background', '')}。\n"
             f"你的目标：{profile.get('goal', '')}\n"
@@ -54,7 +70,9 @@ class StudyBlock:
             f"- 今日情绪：{pool['mood']:.2f}\n"
             f"- 焦虑水平：{pool['anxiety_level']:.2f}\n"
             f"- 昨夜睡眠：{pool['sleep_hours']:.1f} 小时\n"
-            f"- 今日计划学习时长：{pool['study_hours']} 小时\n\n"
+            f"- 今日计划学习时长：{pool['study_hours']} 小时\n"
+            f"{subject_section}\n"
+            f"{mem_section}"
             f"今日情况：{context}\n"
             "【重要指令】\n"
             "1. 直接输出你的回答，不要任何思考过程或分析；\n"
@@ -132,6 +150,20 @@ class StudyBlock:
         return score * 0.02
 
     def _score_delta(self, pool: dict[str, Any], decision: str) -> float:
+        if hasattr(self.agent, 'subject_manager') and self.agent.subject_manager:
+            old_total = self.agent.subject_manager.total_score()
+            self.agent.subject_manager.daily_update(
+                decision,
+                float(pool["mood"]),
+                float(pool.get("anxiety_level", 0.5)),
+                float(pool.get("sleep_hours", 6.5)),
+                float(pool["study_hours"]),
+                self._score_model,
+                self._rng,
+            )
+            pool["score"] = self.agent.subject_manager.total_score()
+            pool["subjects"] = self.agent.subject_manager.to_dict()
+            return self.agent.subject_manager.total_score() - old_total
         mood = float(pool["mood"])
         study_hours = float(pool["study_hours"])
         anxiety = float(pool.get("anxiety_level", 0.5))
