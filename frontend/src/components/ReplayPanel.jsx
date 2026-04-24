@@ -36,10 +36,10 @@ import SkipPreviousIcon from '@mui/icons-material/SkipPrevious'
 import SkipNextIcon from '@mui/icons-material/SkipNext'
 import DeleteIcon from '@mui/icons-material/Delete'
 import RefreshIcon from '@mui/icons-material/Refresh'
-import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import MemoryIcon from '@mui/icons-material/Memory'
 import FileDownloadDoneIcon from '@mui/icons-material/FileDownloadDone'
 import { useReplay } from '../hooks/useReplay'
+import { AgentCard } from './AgentCard'
 
 const FIELD_LABELS = {
   day: '天数',
@@ -420,84 +420,34 @@ export function ReplayPanel({ onClose }) {
                       {agents.length === 0 && (
                         <Alert severity="info" sx={{ mb: 1 }}>当前天没有学生数据</Alert>
                       )}
-                      <List dense sx={{ flex: 1, overflow: 'auto', pr: 0.25 }}>
+                      <Grid container spacing={1} sx={{ flex: 1, overflow: 'auto' }}>
                         {agents.map((agent) => {
                           const today = agent.today || {}
                           return (
-                            <ListItemButton
-                              key={agent.id}
-                              selected={String(selectedAgent?.id || '') === String(agent.id)}
-                              onClick={() => setSelectedAgentId(String(agent.id))}
-                              sx={{
-                                borderRadius: 1.25,
-                                mb: 0.5,
-                                border: '1px solid',
-                                borderColor: 'divider',
-                                alignItems: 'center',
-                                px: 1,
-                                py: 0.8,
-                                '&.Mui-selected': {
-                                  bgcolor: 'rgba(11,122,117,0.12)',
-                                  borderColor: 'primary.light',
-                                },
-                              }}
-                            >
-                              <Box
+                            <Grid item xs={6} sm={4} key={agent.id}>
+                              <Card
+                                variant="outlined"
+                                onClick={() => setSelectedAgentId(String(agent.id))}
                                 sx={{
-                                  width: 34,
-                                  height: 34,
-                                  borderRadius: 1.2,
-                                  background: 'linear-gradient(145deg, rgba(11,122,117,0.20), rgba(11,122,117,0.08))',
-                                  border: '1px solid rgba(11,122,117,0.22)',
-                                  display: 'grid',
-                                  placeItems: 'center',
-                                  color: 'primary.dark',
-                                  fontSize: 13,
-                                  fontWeight: 700,
-                                  mr: 1,
-                                  flexShrink: 0,
+                                  cursor: 'pointer',
+                                  p: 0.75,
+                                  borderColor: String(selectedAgent?.id) === String(agent.id) ? 'primary.main' : 'divider',
+                                  bgcolor: String(selectedAgent?.id) === String(agent.id) ? 'rgba(11,122,117,0.08)' : 'white',
+                                  '&:hover': { bgcolor: 'rgba(11,122,117,0.04)' },
                                 }}
                               >
-                                {String(agent.name || '').slice(0, 1) || '?'}
-                              </Box>
-                              <Box sx={{ flex: 1, minWidth: 0 }}>
-                                <Typography variant="body2" fontWeight={700} noWrap>
-                                  {agent.name}
-                                </Typography>
-                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.25, minWidth: 0 }}>
-                                  <Chip size="small" variant="outlined" label={agent.id} sx={{ height: 18, fontSize: 10 }} />
-                                  <Typography variant="caption" color="text.secondary" noWrap sx={{ minWidth: 0 }}>
-                                    {today.entertainment_activity || '未记录'}
-                                  </Typography>
+                                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.25 }}>
+                                  <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 80 }}>{agent.name}</Typography>
+                                  <Chip label={agent.id} size="small" variant="outlined" sx={{ height: 14, fontSize: 8 }} />
                                 </Box>
-                              </Box>
-                              <Box
-                                sx={{
-                                  ml: 1,
-                                  minWidth: 86,
-                                  flexShrink: 0,
-                                  borderRadius: 1.2,
-                                  border: '1px solid',
-                                  borderColor: 'divider',
-                                  backgroundColor: 'rgba(255,255,255,0.86)',
-                                  px: 0.8,
-                                  py: 0.5,
-                                }}
-                              >
-                                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.1 }}>
-                                  分数
+                                <Typography variant="body2" fontWeight={700} color="primary.dark">
+                                  {fmtNum(today.daily_score || today.score || 0, 0)}
                                 </Typography>
-                                <Typography variant="body2" fontWeight={700} color="primary.dark" sx={{ lineHeight: 1.2 }}>
-                                  {fmtNum(today.daily_score || today.score || 0, 1)}
-                                </Typography>
-                                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.2, lineHeight: 1.1 }}>
-                                  情绪 {fmtNum(today.mood, 3)}
-                                </Typography>
-                              </Box>
-                            </ListItemButton>
+                              </Card>
+                            </Grid>
                           )
                         })}
-                      </List>
+                      </Grid>
                     </Card>
                   </Box>
 
