@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Box, Paper, Card, Typography, Grid, LinearProgress, Chip,
   Accordion, AccordionSummary, AccordionDetails,
   TextField, Switch, FormControlLabel, FormControl, Select, MenuItem, InputLabel,
-  Button, Alert,
+  Button, Alert, useMediaQuery, useTheme,
 } from '@mui/material'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import { api } from '../api/client'
@@ -11,12 +11,15 @@ import { AgentCard } from '../components/AgentCard'
 import { StudentDetailPanel } from '../components/StudentDetailPanel'
 
 export function SimulationDashboard({ dayData, connected, status, settings, onSettingsChange, onSaveSettings }) {
+  const theme = useTheme()
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'))
   const [simConfig, setSimConfig] = useState(null)
   const [selectedAgentId, setSelectedAgentId] = useState(null)
-  const [selectedTimeline, setSelectedTimeline] = useState([])
   const [settingsExpanded, setSettingsExpanded] = useState(true)
   const [llmExpanded, setLlmExpanded] = useState(false)
   const [logs, setLogs] = useState([])
+  const [polledAgents, setPolledAgents] = useState([])
+  const [rosterAgents, setRosterAgents] = useState([])
   const [latestSeq, setLatestSeq] = useState(0)
   const [logFilter, setLogFilter] = useState('all') // all, info, warn, error
   const [autoScroll, setAutoScroll] = useState(true)
@@ -25,33 +28,79 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
 
   useEffect(() => {
     api.get('/simulation/config').then((r) => setSimConfig(r.data))
+    api.get('/agents/roster').then((r) => {
+      const rows = r.data || []
+      setRosterAgents(rows)
+    }).catch(() => {})
+    api.get('/agents').then((r) => {
+      const rows = r.data || []
+      setPolledAgents(rows)
+    }).catch(() => {})
   }, [])
 
-  const agents = dayData?.agents || []
-  const liveDay = dayData?.day ?? status?.current_day ?? 0
+  useEffect(() => {
+    let alive = true
+    let timer = null
+
+    const pullAgents = () => {
+      api.get('/agents').then((r) => {
+        if (!alive) return
+        const rows = r.data || []
+        setPolledAgents(rows)
+      }).catch(() => {})
+    }
+
+    const shouldPollAgents = (!connected && (status?.status === 'running' || status?.status === 'paused')) || !dayData?.agents?.length
+    if (shouldPollAgents) {
+      pullAgents()
+      timer = setInterval(pullAgents, status?.status === 'running' ? 4000 : 8000)
+    }
+
+    return () => {
+      alive = false
+      if (timer) clearInterval(timer)
+    }
+  }, [connected, status?.status, dayData?.agents?.length])
+
+  const wsAgents = dayData?.agents || []
+  const wsDay = Number(dayData?.day ?? wsAgents[0]?.day ?? -1)
+  const pollDay = Number(polledAgents[0]?.day ?? -1)
+  const wsFresh = wsAgents.length && wsDay >= pollDay
+  const liveAgents = wsFresh ? wsAgents : polledAgents
+  const agents = useMemo(() => {
+    const baseAgents = rosterAgents.length ? rosterAgents : liveAgents
+    const liveAgentById = new Map(liveAgents.map((agent) => [agent.id, agent]))
+    return baseAgents.map((agent) => ({
+      ...agent,
+      ...(liveAgentById.get(agent.id) || {}),
+    }))
+  }, [rosterAgents, liveAgents])
+  const displayAgents = agents
+  const liveDay = Math.max(
+    wsDay,
+    Number(status?.current_day ?? 0),
+    pollDay,
+  )
   const totalDays = status?.total_days ?? 365
   const pct = Math.round((liveDay / Math.max(1, totalDays)) * 100)
-  const selectedAgent = agents.find((a) => a.id === selectedAgentId) || null
+  const selectedAgent = useMemo(() => agents.find((a) => a.id === selectedAgentId) || null, [agents, selectedAgentId])
+  const selectedBaseAgent = useMemo(
+    () => rosterAgents.find((a) => a.id === selectedAgentId) || selectedAgent || null,
+    [rosterAgents, selectedAgent, selectedAgentId],
+  )
   const isRunning = status?.status === 'running' || status?.status === 'paused'
-  const avgScore = agents.length ? agents.reduce((s, a) => s + Number(a.score || 0), 0) / agents.length : 0
-  const avgMood = agents.length ? agents.reduce((s, a) => s + Number(a.mood || 0), 0) / agents.length : 0
-  const avgDelta = agents.length ? agents.reduce((s, a) => s + Number(a.score_delta || 0), 0) / agents.length : 0
-
-  useEffect(() => {
-    if (!selectedAgentId) return
-    api.get(`/agents/${selectedAgentId}/history`, { params: { timeline: 'current' } }).then((r) => {
-      const live = r.data || []
-      if (live.length > 0) {
-        setSelectedTimeline(live)
-        return
-      }
-      api.get(`/results/agents/${selectedAgentId}/timeline`).then((resp) => {
-        const payload = resp.data || {}
-        const key = String(dayData?.timeline || 'A').toUpperCase() === 'B' ? 'timeline_b' : 'timeline_a'
-        setSelectedTimeline(payload[key] || [])
-      })
-    })
-  }, [selectedAgentId, dayData?.timeline])
+  const dashboardStats = useMemo(() => {
+    if (!agents.length) return { avgScore: 0, avgMood: 0, avgDelta: 0, abnormalCount: 0, caughtCount: 0, highDeltaCount: 0 }
+    return {
+      avgScore: agents.reduce((s, a) => s + Number(a.score || 0), 0) / agents.length,
+      avgMood: agents.reduce((s, a) => s + Number(a.mood || 0), 0) / agents.length,
+      avgDelta: agents.reduce((s, a) => s + Number(a.score_delta || 0), 0) / agents.length,
+      abnormalCount: agents.filter(a => a.cheating_result).length,
+      caughtCount: agents.filter(a => a.cheating_result?.was_caught).length,
+      highDeltaCount: agents.filter(a => a.score_delta >= 10).length,
+    }
+  }, [agents])
+  const { avgScore, avgMood, avgDelta, abnormalCount, caughtCount, highDeltaCount } = dashboardStats
 
   useEffect(() => {
     if (isRunning) setSettingsExpanded(false)
@@ -66,19 +115,19 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
     let alive = true
 
     const pull = () => {
-      api.get('/simulation/logs', { params: { since: latestSeqRef.current, limit: 200 } }).then((r) => {
+      api.get('/simulation/logs', { params: { since: latestSeqRef.current, limit: 80 } }).then((r) => {
         if (!alive) return
         const nextLogs = r.data?.logs || []
         const seq = Number(r.data?.latest_seq || latestSeqRef.current)
         if (nextLogs.length > 0) {
-          setLogs((prev) => [...prev, ...nextLogs].slice(-500))
+          setLogs((prev) => [...prev, ...nextLogs].slice(-100))
         }
         setLatestSeq(seq)
       }).catch(() => {})
     }
 
     pull()
-    timer = setInterval(pull, 1000)
+    timer = setInterval(pull, 4000)
     return () => {
       alive = false
       if (timer) clearInterval(timer)
@@ -87,7 +136,7 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
 
   useEffect(() => {
     if (autoScroll && logEndRef.current) {
-      logEndRef.current.scrollIntoView({ behavior: 'smooth' })
+      logEndRef.current.scrollIntoView({ behavior: 'auto' })
     }
   }, [logs, autoScroll])
 
@@ -102,10 +151,14 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
     setLogs([])
   }
 
-  const filteredLogs = logs.filter(log => {
+  const closeDetail = () => {
+    setSelectedAgentId(null)
+  }
+
+  const filteredLogs = useMemo(() => logs.filter(log => {
     if (logFilter === 'all') return true
     return log.level === logFilter
-  })
+  }), [logs, logFilter])
 
   const progressHint = `当前进度：Timeline ${dayData?.timeline || status?.timeline || '-'} · Day ${liveDay}/${totalDays} · WS ${connected ? '连接中' : '断开'}`
 
@@ -118,17 +171,28 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
           background: 'linear-gradient(120deg, rgba(11,122,117,0.10), rgba(255,255,255,0.95) 45%, rgba(231,111,81,0.10))',
         }}
       >
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <Box
+          sx={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: { xs: 'stretch', sm: 'flex-start' },
+            flexDirection: { xs: 'column', sm: 'row' },
+            gap: { xs: 1, sm: 0 },
+          }}
+        >
           <Box>
             <Typography variant="subtitle1">
               Timeline {dayData?.timeline || status?.timeline || '-'} — 实时模拟
             </Typography>
-            <Box sx={{ mt: 0.5, display: 'flex', gap: 1, alignItems: 'center' }}>
+            <Box sx={{ mt: 0.5, display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
               <Chip label={`今日事件：${dayData?.event || '常规学习日'}`} size="small" color="warning" variant="outlined" />
+              {dayData?.events?.[0] && (
+                <Chip label={`校园：${dayData.events[0].replace(/【|】/g, '').slice(0, 12)}`} size="small" color="info" variant="outlined" />
+              )}
               <Chip label={connected ? 'WS 实时连接中' : 'WS 断开'} size="small" variant="outlined" />
             </Box>
           </Box>
-          <Typography variant="body2" color="text.secondary">
+          <Typography variant="body2" color="text.secondary" sx={{ textAlign: { xs: 'left', sm: 'right' } }}>
             Day {liveDay} / {totalDays} · {pct}%
           </Typography>
         </Box>
@@ -136,32 +200,52 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
       </Paper>
 
       <Grid container spacing={1.5} sx={{ mb: 1.75 }}>
-        <Grid item xs={6} md={3}>
-          <Card sx={{ p: 1.5, background: 'linear-gradient(180deg, #FFFFFF 0%, #F4FAF8 100%)' }}>
+        <Grid item xs={6} sm={3} md={2}>
+          <Card sx={{ p: 1.25, background: 'linear-gradient(180deg, #FFFFFF 0%, #F4FAF8 100%)', height: '100%' }}>
             <Typography variant="caption" color="text.secondary">参与人数</Typography>
-            <Typography variant="h6">{agents.length || status?.total_agents || 0}</Typography>
-            <Typography variant="caption" color="text.secondary">来自 agents 配置</Typography>
+            <Typography variant="h5">{agents.length || status?.total_agents || 0}</Typography>
+            <Typography variant="caption" color="text.secondary">学生</Typography>
           </Card>
         </Grid>
-        <Grid item xs={6} md={3}>
-          <Card sx={{ p: 1.5, background: 'linear-gradient(180deg, #FFFFFF 0%, #F5FAFF 100%)' }}>
+        <Grid item xs={6} sm={3} md={2}>
+          <Card sx={{ p: 1.25, background: 'linear-gradient(180deg, #FFFFFF 0%, #F5FAFF 100%)', height: '100%' }}>
             <Typography variant="caption" color="text.secondary">平均分数</Typography>
-            <Typography variant="h6">{avgScore.toFixed(1)}</Typography>
-            <Typography variant="caption" color="text.secondary">较昨日 {avgDelta >= 0 ? '+' : ''}{avgDelta.toFixed(2)}</Typography>
+            <Typography variant="h5">{avgScore.toFixed(0)}</Typography>
+            <Typography variant="caption" color={avgDelta >= 0 ? 'success.main' : 'error.main'}>
+              {avgDelta >= 0 ? '+' : ''}{avgDelta.toFixed(1)}
+            </Typography>
           </Card>
         </Grid>
-        <Grid item xs={6} md={3}>
-          <Card sx={{ p: 1.5, background: 'linear-gradient(180deg, #FFFFFF 0%, #F8F7FF 100%)' }}>
+        <Grid item xs={6} sm={3} md={2}>
+          <Card sx={{ p: 1.25, background: 'linear-gradient(180deg, #FFFFFF 0%, #F8F7FF 100%)', height: '100%' }}>
             <Typography variant="caption" color="text.secondary">平均情绪</Typography>
-            <Typography variant="h6">{avgMood.toFixed(3)}</Typography>
-            <Typography variant="caption" color="text.secondary">越接近 1 越稳定</Typography>
+            <Typography variant="h5">{avgMood.toFixed(2)}</Typography>
+            <Typography variant="caption" color="text.secondary">稳定度</Typography>
           </Card>
         </Grid>
-        <Grid item xs={6} md={3}>
-          <Card sx={{ p: 1.5, background: 'linear-gradient(180deg, #FFFFFF 0%, #FFF0F0 100%)' }}>
-            <Typography variant="caption" color="text.secondary">今日异常事件</Typography>
-            <Typography variant="h6">{agents.filter(a => a.cheating_result).length}</Typography>
-            <Typography variant="caption" color="text.secondary">{agents.filter(a => a.cheating_result?.was_caught).length} 起被抓 · {agents.filter(a => a.score_delta >= 10).length} 超常发挥</Typography>
+        <Grid item xs={6} sm={3} md={2}>
+          <Card sx={{ p: 1.25, background: 'linear-gradient(180deg, #FFFFFF 0%, #FFF0F0 100%)', height: '100%' }}>
+            <Typography variant="caption" color="text.secondary">今日异常</Typography>
+            <Typography variant="h5">{abnormalCount}</Typography>
+            <Typography variant="caption" color="text.secondary">
+              {caughtCount}作弊 {highDeltaCount}超常
+            </Typography>
+          </Card>
+        </Grid>
+        <Grid item xs={6} sm={3} md={2}>
+          <Card sx={{ p: 1.25, background: 'linear-gradient(180deg, #FFFFFF 0%, #F0F8FF 100%)', height: '100%' }}>
+            <Typography variant="caption" color="text.secondary">当前天数</Typography>
+            <Typography variant="h5">{liveDay}</Typography>
+            <Typography variant="caption" color="text.secondary">/ {totalDays}天</Typography>
+          </Card>
+        </Grid>
+        <Grid item xs={6} sm={3} md={2}>
+          <Card sx={{ p: 1.25, background: 'linear-gradient(180deg, #FFFFFF 0%, #F8FFF0 100%)', height: '100%' }}>
+            <Typography variant="caption" color="text.secondary">模拟状态</Typography>
+            <Typography variant="h5" color={isRunning ? 'success.main' : 'text.secondary'}>
+              {isRunning ? '运行中' : '待启动'}
+            </Typography>
+            <Typography variant="caption" color="text.secondary">{pct}%进度</Typography>
           </Card>
         </Grid>
       </Grid>
@@ -268,7 +352,7 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
       </Paper>
 
       <Grid container spacing={1} sx={{ mb: 1.75 }}>
-        {agents.map((a) => (
+        {displayAgents.map((a) => (
           <Grid item xs={6} sm={4} md={3} lg={2} key={a.id}>
             <AgentCard
               agent={a}
@@ -280,9 +364,19 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
       </Grid>
 
       <Paper sx={{ p: { xs: 1.25, sm: 2 } }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1, flexWrap: 'wrap', gap: 1 }}>
+        <Box
+          sx={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: { xs: 'stretch', sm: 'center' },
+            mb: 1,
+            flexWrap: 'wrap',
+            gap: 1,
+            flexDirection: { xs: 'column', sm: 'row' },
+          }}
+        >
           <Typography variant="subtitle1">运行日志</Typography>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap', justifyContent: { xs: 'flex-start', sm: 'flex-end' } }}>
             <FormControl size="small">
               <Select value={logFilter} onChange={(e) => setLogFilter(e.target.value)}>
                 <MenuItem value="all">全部</MenuItem>
@@ -296,7 +390,7 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
             <Chip label={progressHint} size="small" variant="outlined" />
           </Box>
         </Box>
-        <Box sx={{ maxHeight: 280, overflow: 'auto', border: 1, borderColor: 'divider', borderRadius: 1.5, bgcolor: 'rgba(245, 250, 249, 0.85)' }}>
+        <Box sx={{ maxHeight: { xs: 220, sm: 280 }, overflow: 'auto', border: 1, borderColor: 'divider', borderRadius: 1.5, bgcolor: 'rgba(245, 250, 249, 0.85)' }}>
           {filteredLogs.length === 0 ? (
             <Typography variant="body2" color="text.secondary" sx={{ p: 2, textAlign: 'center' }}>
               暂无日志，启动模拟后会实时显示执行进度。
@@ -307,10 +401,10 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
               key={log.seq}
               sx={{
                 display: 'grid',
-                gridTemplateColumns: '50px 1fr auto',
+                gridTemplateColumns: isMobile ? '1fr' : '50px 1fr auto',
                 px: 1,
                 py: 0.25,
-                fontSize: 12,
+                fontSize: isMobile ? 11 : 12,
                 fontFamily: 'monospace',
                 bgcolor: log.level === 'warn' ? 'warning.50' : log.level === 'error' ? 'error.50' : 'transparent',
               }}
@@ -332,12 +426,12 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
       </Paper>
 
       <StudentDetailPanel
-        open={Boolean(selectedAgent)}
-        agent={selectedAgent}
-        timelineRows={selectedTimeline}
-        timelineName={dayData?.timeline || status?.timeline}
+        open={Boolean(selectedAgent || selectedBaseAgent)}
+        agent={selectedAgent || selectedBaseAgent}
+        baseAgent={selectedBaseAgent}
+        timelineRows={[]}
         simConfig={simConfig}
-        onClose={() => setSelectedAgentId(null)}
+        onClose={closeDetail}
       />
     </Box>
   )
