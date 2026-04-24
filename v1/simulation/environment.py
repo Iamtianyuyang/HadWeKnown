@@ -52,6 +52,7 @@ class HighSchoolEnvironment:
         self.monthly_exam_interval_days = int(tuning.get("monthly_exam_interval_days", 30))
         self.score_model = score_model or {}
         self.exam_events = ExamEvents(rng_seed=rng_seed)
+        self.current_day_events: list[str] = []  # 存储当天的所有事件
 
     async def get_context(
         self,
@@ -189,6 +190,8 @@ class HighSchoolEnvironment:
                 "【突发状况】地震演习突然开始，大家慌乱中冲到操场。",
             ]))
 
+        # 存储当天事件供后端获取
+        self.current_day_events = events
         return events
 
     def get_rest_type(self, day: int) -> str:

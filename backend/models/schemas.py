@@ -32,6 +32,7 @@ class DayUpdate(BaseModel):
     timeline: str
     agents: list[AgentState]
     event: Optional[str] = None
+    events: Optional[list[str]] = None  # 当天所有环境事件
 
 
 class SimulationStatus(BaseModel):
