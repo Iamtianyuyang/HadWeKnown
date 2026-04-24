@@ -121,18 +121,39 @@ class StudentAgent:
         # Different interaction types based on score difference and personality
         social = float(self.profile.get("personality", {}).get("social", 0.5))
 
+        # 中国高中特色互动对话库
         if score_diff > 50:
             # I'm doing much better - could be competitive or helpful
             if social > 0.6:
-                msg = f"嘿，你最近怎么样？我{my_score:.0f}分，感觉还行。要不要一起复习数学？"
+                activities = [
+                    f"嘿，你最近怎么样？我{my_score:.0f}分，感觉还行。要不要一起复习数学？",
+                    f"你作业写完了吗？我{my_score:.0f}分，要不要对一下答案？",
+                    f"今天老师讲的那个题你会吗？我{my_score:.0f}分，咱们讨论一下？",
+                ]
+                msg = self._rng.choice(activities)
             else:
-                msg = f"还行吧，{my_score:.0f}分。你呢？"
+                activities = [
+                    f"还行吧，{my_score:.0f}分。你呢？",
+                    f"别提了，作业太多了，写到半夜。你写完了吗？",
+                    f"今天食堂的菜真难吃，你买了啥？",
+                ]
+                msg = self._rng.choice(activities)
         elif score_diff < -50:
             # Peer is doing much better - might feel pressured or ask for help
             if social > 0.6:
-                msg = f"你最近太厉害了{peer_score:.0f}分！能不能教教我那个物理题？"
+                activities = [
+                    f"你最近太厉害了{peer_score:.0f}分！能不能教教我那个物理题？",
+                    f"你笔记能借我抄一下吗？我{my_score:.0f}分，最近状态好差。",
+                    f"你平时怎么复习的啊？{peer_score:.0f}分太强了，求分享经验！",
+                ]
+                msg = self._rng.choice(activities)
             else:
-                msg = f"呃...你{peer_score:.0f}分真好，我只有{my_score:.0f}..."
+                activities = [
+                    f"呃...你{peer_score:.0f}分真好，我只有{my_score:.0f}...",
+                    f"今天又被老师骂了，你有没有被叫家长啊？",
+                    f"听说你上次考试全班前十，怎么做到的啊？",
+                ]
+                msg = self._rng.choice(activities)
         else:
             # Similar levels - normal peer interaction
             activities = [
@@ -140,6 +161,12 @@ class StudentAgent:
                 f"你{peer_score:.0f}分，我{my_score:.0f}分，咱们差不多啊！",
                 f"今天作业太多了，你觉得最后一题怎么做？",
                 f"听说下周月考，你复习得怎么样了？",
+                f"体育课又被占了，好烦啊，你呢？",
+                f"晚上一起刷题吗？我请你喝奶茶！",
+                f"你有没有觉得最近压力好大？我感觉要崩溃了。",
+                f"班主任今天找你谈话了吗？我昨天被训了半小时。",
+                f"你想考哪个大学啊？我最近一直在想这个问题。",
+                f"食堂新出的那个盖饭你吃过吗？听说特别难吃。",
             ]
             msg = self._rng.choice(activities)
 
@@ -147,19 +174,30 @@ class StudentAgent:
         await peer.memory.add_message(role="peer", content=f"from {self.id}: {msg}")
 
         # Peer interaction has small effects on mood/anxiety
-        if "教教我" in msg or "怎么做" in msg:
+        if "教教我" in msg or "怎么做" in msg or "分享经验" in msg:
             self.custom_data_pool["anxiety_level"] = max(0.05, float(self.custom_data_pool.get("anxiety_level", 0.5)) - 0.02)
-        elif "厉害" in msg or "真好" in msg:
+            self.custom_data_pool["mood"] = min(0.95, float(self.custom_data_pool.get("mood", 0.5)) + 0.02)
+        elif "厉害" in msg or "真好" in msg or "太强了" in msg:
             peer.custom_data_pool["mood"] = min(0.95, float(peer.custom_data_pool.get("mood", 0.5)) + 0.03)
+        elif "烦" in msg or "崩溃" in msg or "压力" in msg:
+            self.custom_data_pool["anxiety_level"] = min(0.95, float(self.custom_data_pool.get("anxiety_level", 0.5)) + 0.01)
+            peer.custom_data_pool["anxiety_level"] = min(0.95, float(peer.custom_data_pool.get("anxiety_level", 0.5)) + 0.01)
+        elif "奶茶" in msg or "小卖部" in msg:
+            self.custom_data_pool["mood"] = min(0.95, float(self.custom_data_pool.get("mood", 0.5)) + 0.02)
 
         return msg
 
     def _mood_desc(self) -> str:
         mood = float(self.custom_data_pool.get("mood", 0.5))
+        anxiety = float(self.custom_data_pool.get("anxiety_level", 0.5))
+        if mood >= 0.8 and anxiety < 0.4:
+            return "状态很好，信心满满"
         if mood >= 0.75:
-            return "状态很好"
-        if mood >= 0.5:
-            return "还算稳定"
+            return "状态不错，感觉还行"
+        if mood >= 0.6:
+            return "还算稳定，继续加油"
+        if mood >= 0.45:
+            return "有点焦虑，需要调节"
         if mood >= 0.3:
-            return "有点焦虑"
-        return "压力很大"
+            return "压力山大，有点崩溃"
+        return "快要撑不住了，急需调整"

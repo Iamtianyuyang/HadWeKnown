@@ -74,18 +74,21 @@ class StudyBlock:
             f"{subject_section}\n"
             f"{mem_section}"
             f"今日情况：{context}\n"
-            "【重要指令】\n"
-            "1. 直接输出你的回答，不要任何思考过程或分析；\n"
-            "2. 必须是第一人称；\n"
-            "3. 必须体现你的核心矛盾和至少一个性格参数；\n"
-            "4. 不能使用泛化模板句（如“优先修正薄弱科目，减少内耗”）；\n"
-            "5. 给出一个今天可执行的具体动作（可以是学习、课堂小动作、娱乐放松等）；\n"
-            "   可选的动作类型：\n"
-            "   - 学习类：复盘错题、专项练习、整理笔记、刷题、请教同学等\n"
-            "   - 课堂类：发呆走神、传纸条、课上睡觉、偷偷看小说、戴耳机听音乐等\n"
-            "   - 娱乐类：课间聊天、跑操放松、周末逛街、玩手机游戏、看电影、和朋友聚餐等\n"
-            "   - 休息类：补觉睡觉、校园散步、听听音乐、什么也不做等\n"
-            "6. 80字以内。"
+            f"【重要指令】\n"
+            f"1. 直接输出你的回答，不要任何思考过程或分析；\n"
+            f"2. 必须是第一人称；\n"
+            f"3. 必须体现你的核心矛盾和至少一个性格参数；\n"
+            f"4. 不能使用泛化模板句（如'优先修正薄弱科目，减少内耗'）；\n"
+            f"5. 给出一个今天可执行的具体动作（可以是学习、课堂小动作、娱乐放松等）；\n"
+            f"   可选的动作类型：\n"
+            f"   - 学习类：复盘错题、专项练习、整理笔记、刷题、请教同学、抄作业、对答案、问同学作业、去老师办公室问题、抄笔记、借笔记、参加补习班、考前突击复习、通宵复习\n"
+            f"   - 课堂类：发呆走神、传纸条、课上睡觉、偷偷看小说、戴耳机听音乐、课间趴桌子睡觉、偷偷吃零食、写便利贴、偷偷带手机、撕书、摔东西、哭、转笔、打瞌睡、偷看手机、吃零食、传纸条、照镜子、修指甲\n"
+            f"   - 课间类：课间操、跑操、打球、运动、食堂排队时背书、午休时间打球、晚自习偷看课外书、课间聊天、上厕所、去小卖部、趴桌子休息、和同桌聊天、借修正液、去办公室交作业\n"
+            f"   - 娱乐类：玩手机游戏、看电影、和朋友聚餐、周末逛街、刷视频、追剧、看小说、听音乐、吃泡面、喝奶茶、吃零食、聊八卦、聊明星、讨论游戏\n"
+            f"   - 迷信类：考试前拜神、求好运、转发锦鲤、穿幸运色衣服、带护身符、考前不洗头\n"
+            f"   - 休息类：补觉睡觉、校园散步、听听音乐、什么也不做、趴桌子休息、发呆、看窗外、发白日梦\n"
+            f"   - 状态类：困倦、饥饿、生病、头晕、肚子疼、来例假、感冒、发烧、牙疼\n"
+            f"6. 80字以内。"
         )
 
     def update_from_decision(self, decision: str, context: str) -> str:
@@ -140,13 +143,26 @@ class StudyBlock:
         return f"我是{name}，先用{minutes}分钟复盘{weak_subject}错题，再做同类3题并记录1条改进点。"
 
     def _mood_delta(self, decision: str) -> float:
-        positive = ["专注", "坚持", "进步", "突破", "相信", "放松", "开心", "愉快", "散步", "聊天", "聚会", "听音乐", "运动", "睡觉", "补觉"]
-        negative = ["放弃", "焦虑", "崩溃", "失眠", "无力", "担心", "害怕", "紧张", "自责", "后悔"]
-        neutral_entertainment = ["发呆", "走神", "看小说", "玩游戏", "刷视频", "追剧"]
+        # 正面情绪行为
+        positive = ["专注", "坚持", "进步", "突破", "相信", "放松", "开心", "愉快", "散步", "聊天", "聚会", "听音乐", "运动", "睡觉", "补觉", "请教", "去老师办公室", "总结", "整理", "复盘"]
+        # 负面情绪行为
+        negative = ["放弃", "焦虑", "崩溃", "失眠", "无力", "担心", "害怕", "紧张", "自责", "后悔", "撕书", "摔东西", "哭", "失眠"]
+        # 中国高中特有但情绪中性或轻微正面（压力释放）
+        stress_release = ["课间操", "跑操", "打球", "运动", "食堂排队背书", "午休打球", "课间聊天", "抄笔记", "借笔记", "听音乐"]
+        # 娱乐活动（短期提升情绪，可能有罪恶感）
+        entertainment = ["发呆", "走神", "看小说", "玩游戏", "刷视频", "追剧", "玩手机游戏", "逛街", "看电影", "和朋友聚餐"]
+        # 迷信行为（心理安慰，短期正面）
+        superstition = ["拜神", "求好运", "转发锦鲤"]
+
         score = sum(1 for w in positive if w in decision) - sum(1 for w in negative if w in decision)
+        # 压力释放活动
+        score += sum(0.5 for w in stress_release if w in decision)
         # 娱乐活动通常会提升情绪但可能带来焦虑
-        if any(w in decision for w in neutral_entertainment):
+        if any(w in decision for w in entertainment):
             score += 0.5  # 短期情绪提升
+        # 迷信行为（心理安慰）
+        if any(w in decision for w in superstition):
+            score += 0.3  # 短期心理安慰
         return score * 0.02
 
     def _score_delta(self, pool: dict[str, Any], decision: str) -> float:
@@ -252,32 +268,50 @@ class StudyBlock:
         return delta
 
     def _sleep_delta(self, pool: dict[str, Any], context: str) -> float:
-        anxiety = float(pool.get("anxiety_level", 0.5))
+        anxiety = float(pool.get("anxiety_level",0.5))
         base = -0.08 if anxiety > 0.7 else 0.02
         if "周日小假" in context or "月假" in context:
             base += 0.3
         if "考前一周" in context or "高考前夜" in context:
             base -= 0.25
+        # 中国高中特有：作业太多写到凌晨
+        if "作业太多" in context or "通宵" in pool.get("last_decision", ""):
+            base -= 0.5  # 睡眠不足
+        # 体育课被占，能量没消耗，睡不好
+        if "体育课" in context:
+            base -= 0.1
         return base + self._rng.gauss(0, 0.05)
 
     def _method_factor(self, decision: str) -> float:
         # 高效学习行为
-        high_efficiency = ["复盘", "错题", "拆解", "计划", "弱科", "规律", "整理", "总结", "请教", "专项"]
-        # 普通学习行为
-        medium_efficiency = ["刷题", "做题", "练习", "看书", "学习", "自习", "复习"]
+        high_efficiency = ["复盘", "错题", "拆解", "计划", "弱科", "规律", "整理", "总结", "请教", "专项", "请教同学", "去老师办公室"]
+        # 中等学习行为（中国高中特有）
+        medium_study = ["抄作业", "对答案", "问同学作业", "抄笔记", "借笔记", "参加补习班", "考前突击", "通宵复习", "刷题", "做题", "练习", "看书", "学习", "自习", "复习"]
+        # 课间活动（对分数帮助小但对身心有益）
+        break_activity = ["课间操", "跑操", "打球", "运动", "食堂排队背书", "午休打球", "晚自习偷看课外书", "课间聊天"]
         # 低效率/娱乐行为（对分数提升帮助不大）
-        low_efficiency = ["发呆", "走神", "睡觉", "小说", "漫画", "游戏", "视频", "追剧", "聊天", "散步", "音乐", "娱乐"]
+        low_efficiency = ["发呆", "走神", "睡觉", "小说", "漫画", "游戏", "视频", "追剧", "聊天", "散步", "音乐", "娱乐", "玩手机游戏", "刷视频", "看小说", "听音乐"]
         # 负面行为
-        negative = ["盲刷", "摆烂", "拖延", "随机", "放弃", "崩溃"]
+        negative = ["盲刷", "摆烂", "拖延", "随机", "放弃", "崩溃", "撕书", "摔东西", "哭"]
+        # 迷信行为（对分数无帮助）
+        superstition = ["拜神", "求好运", "转发锦鲤"]
 
         score = 0.5
         # 高效学习行为加分
         score += sum(0.08 for w in high_efficiency if w in decision)
-        # 普通学习行为少量加分
-        if any(w in decision for w in medium_efficiency) and not any(w in decision for w in high_efficiency):
-            score += 0.03
+        # 中等学习行为加分（如果没同时有高效行为）
+        if any(w in decision for w in medium_study) and not any(w in decision for w in high_efficiency):
+            score += 0.04
+        # 课间活动（轻微减分或略增，取决于类型）
+        if any(w in decision for w in ["课间操", "跑操", "打球", "运动"]):
+            score += 0.02  # 运动对身心有益，略有帮助
+        elif any(w in decision for w in break_activity):
+            score -= 0.02  # 其他课间活动略微减分
         # 低效率/娱乐行为减分
-        score -= sum(0.12 for w in low_efficiency if w in decision)
+        score -= sum(0.10 for w in low_efficiency if w in decision)
+        # 迷信行为（无助于分数）
+        if any(w in decision for w in superstition):
+            score -= 0.05
         # 严重负面行为大幅减分
         score -= sum(0.15 for w in negative if w in decision)
 
