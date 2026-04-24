@@ -329,6 +329,7 @@ async def _run_timeline(
                     "subject_scores": subject_scores,
                     "cheating_result": cheating_result,
                     "emotional_valence": emotional_valence,
+                    "exam_difficulty": agent.custom_data_pool.get("exam_difficulty"),
                 }
                 day_results.append((agent, row))
         else:
@@ -373,6 +374,7 @@ async def _run_timeline(
                     "subject_scores": subject_scores,
                     "cheating_result": cheating_result,
                     "emotional_valence": emotional_valence,
+                    "exam_difficulty": agent.custom_data_pool.get("exam_difficulty"),
                 }
                 return agent, row
 

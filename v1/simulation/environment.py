@@ -179,11 +179,28 @@ class HighSchoolEnvironment:
 
         from v1.blocks.subject_manager import SubjectManager
 
-        mood = float(pool.get("mood", 0.5))
+        mood = float(pool.get("mood",0.5))
         anxiety = float(pool.get("anxiety_level", 0.5))
         sleep_hours = float(pool.get("sleep_hours", 6.5))
         drive = float(((profile or {}).get("personality", {}) or {}).get("drive", 0.5))
         exam_label = self.EXAM_DAYS.get(day, "")
+
+        # === Exam difficulty randomization ===
+        # 60% medium, 25% easy, 15% hard (using weighted random)
+        difficulty_roll = self._rng.random()
+        if difficulty_roll < 0.60:
+            difficulty = "medium"
+            difficulty_factor = 1.0
+        elif difficulty_roll < 0.85:
+            difficulty = "easy"
+            difficulty_factor = 1.08  # 8% easier
+        else:
+            difficulty = "hard"
+            difficulty_factor = 0.92  # 8% harder
+
+        # Store for potential use in cheating/events
+        pool["_exam_difficulty"] = difficulty
+        exam_label_full = f"{exam_label}({difficulty})" if exam_label else f"考试({difficulty})"
 
         anxiety_history = pool.get("_anxiety_history", [])
         if anxiety_history:
@@ -209,9 +226,9 @@ class HighSchoolEnvironment:
                 drive_bonus += 3
                 base += 8
 
-            exam_score = base + mood_bonus - anxiety_penalty + sleep_bonus + drive_bonus + noise
+            exam_score = (base + mood_bonus - anxiety_penalty + sleep_bonus + drive_bonus + noise) * difficulty_factor
 
-            cheating_result = self.exam_events.check_cheating(profile, pool, exam_label, subject)
+            cheating_result = self.exam_events.check_cheating(profile, pool, exam_label_full, subject)
             if cheating_result.cheat_type and not cheating_result.was_caught:
                 exam_score += cheating_result.score_bonus
             if cheating_result.was_caught:
@@ -233,6 +250,7 @@ class HighSchoolEnvironment:
             subject_scores[subject] = round(exam_score, 1)
 
         pool["exam_subject_scores"] = subject_scores
+        pool["exam_difficulty"] = difficulty
         total = sum(subject_scores.values())
         score_min = float(self.score_model.get("score_min", 200.0))
         score_max = float(self.score_model.get("score_max", 750.0))

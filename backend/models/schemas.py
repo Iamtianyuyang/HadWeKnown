@@ -21,6 +21,7 @@ class AgentState(BaseModel):
     weak_subjects: Optional[list[str]] = None
     cheating_result: Optional[dict] = None
     emotional_valence: Optional[float] = None
+    exam_difficulty: Optional[str] = None
     day: int
     last_decision: Optional[str] = None
     future_memory: Optional[str] = None

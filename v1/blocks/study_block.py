@@ -100,7 +100,7 @@ class StudyBlock:
         mood = float(pool["mood"]) + self._mood_delta(decision)
         mood += (0.55 - mood) * 0.08
         pool["mood"] = max(0.2, min(0.95, mood))
-        pool["anxiety_level"] = max(0.0, min(1.0, float(pool["anxiety_level"]) + self._anxiety_delta(decision, context)))
+        pool["anxiety_level"] = max(0.05, min(0.95, float(pool["anxiety_level"]) + self._anxiety_delta(decision, context)))
         pool["sleep_hours"] = max(4.5, min(8.5, float(pool["sleep_hours"]) + self._sleep_delta(pool, context)))
         score_min = float(self._score_model.get("score_min", 200.0))
         score_max = float(self._score_model.get("score_max", 750.0))
@@ -169,6 +169,7 @@ class StudyBlock:
         anxiety = float(pool.get("anxiety_level", 0.5))
         sleep_hours = float(pool.get("sleep_hours", 6.5))
         current_score = float(pool.get("score", 500.0))
+        day = int(pool.get("day", 0))
         method_factor = self._method_factor(decision)
         sleep_factor = 0.8 if sleep_hours < 5.8 else (1.0 if sleep_hours < 7.2 else 1.08)
         anxiety_penalty_scale = float(self._score_model.get("anxiety_penalty_scale", 0.7))
@@ -178,8 +179,22 @@ class StudyBlock:
         method_weight = float(self._score_model.get("method_weight", 0.4))
         model_gain = float(self._score_model.get("daily_gain_scale", 0.08))
         noise_sigma = float(self._score_model.get("daily_noise_sigma", 0.5))
+
+        # === Systematic review bonus ===
+        # As the year progresses, systematic review improves scores
+        days_total = self.params.days_until_gaokao
+        progress = day / max(days_total, 1)
+
+        # Systematic review bonus: starts small, grows, then plateaus
+        if progress < 0.3:  # First 3 months: foundation building
+            sys_bonus = progress * 0.15  # 0 to 0.045
+        elif progress < 0.7:  # Mid term: systematization
+            sys_bonus = 0.045 + (progress - 0.3) * 0.4  # 0.045 to 0.205
+        else:  # Final sprint: review plateau, test-taking skills
+            sys_bonus = 0.205 + (progress - 0.7) * 0.1  # 0.205 to 0.235
+
         base = (
-            (mood * mood_weight + method_factor * method_weight)
+            (mood * mood_weight + method_factor * method_weight + sys_bonus)
             * study_hours
             * model_gain
             * sleep_factor
@@ -190,21 +205,50 @@ class StudyBlock:
         return base + noise
 
     def _anxiety_delta(self, decision: str, context: str) -> float:
-        delta = 0.0
+        pool = self.agent.custom_data_pool
+        profile = self.agent.profile
+        current_anxiety = float(pool.get("anxiety_level", 0.5))
+        baseline_anxiety = float(profile.get("personality", {}).get("anxiety", 0.5))
+        days_until_gaokao = self.params.days_until_gaokao
+        day = int(pool.get("day", 0))
+
+        # Mean reversion: anxiety naturally drifts back toward baseline
+        reversion_speed = 0.08
+        mean_reversion = (baseline_anxiety - current_anxiety) * reversion_speed
+
+        delta = mean_reversion  # Start with natural decay toward baseline
+
+        # Exam events increase anxiety (diminishing effect as anxiety gets higher)
         if any(word in context for word in ["月考", "期中", "一模", "二模", "高考"]):
-            delta += 0.05
-        if any(word in decision for word in ["复盘", "拆解", "计划", "坚持", "专注"]):
+            delta += 0.04 * (1.0 - current_anxiety)  # Diminishing returns
+
+        # Study actions reduce anxiety more effectively
+        if any(word in decision for word in ["复盘", "拆解", "计划", "坚持", "专注", "整理"]):
             delta -= 0.03
-        if any(word in decision for word in ["崩溃", "无力", "放弃"]):
-            delta += 0.06
-        # 娱乐行为可能带来罪恶感，增加焦虑
-        entertainment_guilt = ["游戏", "玩游戏", "刷视频", "追剧", "看小说", "发呆", "走神", "睡觉", "逛街", "玩"]
+
+        # Breakdown/negative emotions increase anxiety
+        if any(word in decision for word in ["崩溃", "无力", "放弃", "焦虑", "担心", "紧张"]):
+            delta += 0.05 * (1.0 - current_anxiety)
+
+        # Entertainment guilt (only if not counterbalanced by true relaxation)
+        entertainment_guilt = ["游戏", "玩游戏", "刷视频", "追剧", "看小说", "发呆", "走神", "逛街"]
         if any(word in decision for word in entertainment_guilt):
-            delta += 0.02  # 轻微的罪恶感
-        # 真正的放松可以减轻焦虑
+            true_relaxation = ["散步", "听音乐", "运动", "跑步", "聊天", "朋友"]
+            if not any(word in decision for word in true_relaxation):
+                delta += 0.015  # Reduced from 0.02
+
+        # True relaxation reduces anxiety more effectively
         true_relaxation = ["散步", "听音乐", "运动", "跑步", "聊天", "朋友"]
-        if any(word in decision for word in true_relaxation) and not any(word in decision for word in entertainment_guilt):
-            delta -= 0.02
+        if any(word in decision for word in true_relaxation):
+            delta -= 0.025
+
+        # Pre-exam peak: anxiety builds up naturally as exam approaches (but with cap)
+        days_to_gaokao = max(0, days_until_gaokao - day)
+        if 0 < days_to_gaokao <= 30:
+            # Only increase if below 0.85 (prevent overflow)
+            if current_anxiety < 0.85:
+                delta += 0.003 * (31 - days_to_gaokao) / 30  # Ramps up slightly before exam
+
         return delta
 
     def _sleep_delta(self, pool: dict[str, Any], context: str) -> float:
