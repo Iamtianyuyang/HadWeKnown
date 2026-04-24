@@ -14,6 +14,11 @@ async def get_compare():
     return analysis_service.generate_comparison()
 
 
+@router.get("/compare/sankey")
+async def get_compare_sankey():
+    return analysis_service.get_sankey_data()
+
+
 @router.get("/agents/{agent_id}/timeline")
 async def get_agent_timeline(agent_id: str):
     return analysis_service.get_agent_timeline(agent_id)

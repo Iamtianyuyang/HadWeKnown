@@ -1,7 +1,4 @@
 import { useMemo, useState, useEffect } from 'react'
-import Dialog from '@mui/material/Dialog'
-import DialogTitle from '@mui/material/DialogTitle'
-import DialogContent from '@mui/material/DialogContent'
 import Button from '@mui/material/Button'
 import IconButton from '@mui/material/IconButton'
 import List from '@mui/material/List'
@@ -38,8 +35,8 @@ import DeleteIcon from '@mui/icons-material/Delete'
 import RefreshIcon from '@mui/icons-material/Refresh'
 import MemoryIcon from '@mui/icons-material/Memory'
 import FileDownloadDoneIcon from '@mui/icons-material/FileDownloadDone'
+import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { useReplay } from '../hooks/useReplay'
-import { AgentCard } from './AgentCard'
 
 const FIELD_LABELS = {
   day: '天数',
@@ -187,25 +184,22 @@ export function ReplayPanel({ onClose }) {
   }, [currentDay])
 
   return (
-    <Dialog
-      fullScreen
-      open
-      onClose={onClose}
-      PaperProps={{
-        sx: {
-          background: 'linear-gradient(180deg, rgba(245,250,249,0.95) 0%, rgba(239,246,245,0.92) 100%)',
-        },
-      }}
-    >
-      <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid', borderColor: 'divider' }}>
+    <Box sx={{
+      border: '1px solid',
+      borderColor: 'divider',
+      borderRadius: 2,
+      background: 'linear-gradient(180deg, rgba(245,250,249,0.95) 0%, rgba(239,246,245,0.92) 100%)',
+      overflow: 'hidden',
+    }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid', borderColor: 'divider', p: 1.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <MemoryIcon color="primary" />
           <Typography variant="h6">记忆回放面板</Typography>
         </Box>
-        <Button onClick={onClose}>关闭</Button>
-      </DialogTitle>
+        {onClose ? <Button onClick={onClose}>关闭</Button> : null}
+      </Box>
 
-      <DialogContent sx={{ p: { xs: 1, sm: 1.5 } }}>
+      <Box sx={{ p: { xs: 1, sm: 1.5 } }}>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
         <Box sx={{ display: 'flex', gap: 1.5, height: 'calc(100vh - 132px)' }}>
@@ -676,7 +670,7 @@ export function ReplayPanel({ onClose }) {
             )}
           </Box>
         </Box>
-      </DialogContent>
-    </Dialog>
+      </Box>
+    </Box>
   )
 }

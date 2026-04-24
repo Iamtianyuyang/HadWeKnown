@@ -10,7 +10,7 @@ import { api } from '../api/client'
 import { AgentCard } from '../components/AgentCard'
 import { StudentDetailPanel } from '../components/StudentDetailPanel'
 
-export function SimulationDashboard({ dayData, connected, status, settings, onSettingsChange, onSaveSettings }) {
+export function SimulationDashboard({ dayData, connected, status, settings, onSettingsChange, onSaveSettings, compact = false }) {
   const theme = useTheme()
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'))
   const [simConfig, setSimConfig] = useState(null)
@@ -250,6 +250,7 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
         </Grid>
       </Grid>
 
+      {!compact && (
       <Paper sx={{ mb: 1.5 }}>
         <Accordion expanded={settingsExpanded} onChange={(e, v) => setSettingsExpanded(v)}>
           <AccordionSummary expandIcon={<ExpandMoreIcon />}>
@@ -350,6 +351,7 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
           </Box>
         </Box>
       </Paper>
+      )}
 
       <Grid container spacing={1} sx={{ mb: 1.75 }}>
         {displayAgents.map((a) => (
@@ -363,6 +365,7 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
         ))}
       </Grid>
 
+      {!compact && (
       <Paper sx={{ p: { xs: 1.25, sm: 2 } }}>
         <Box
           sx={{
@@ -424,6 +427,7 @@ export function SimulationDashboard({ dayData, connected, status, settings, onSe
           <div ref={logEndRef} />
         </Box>
       </Paper>
+      )}
 
       <StudentDetailPanel
         open={Boolean(selectedAgent || selectedBaseAgent)}

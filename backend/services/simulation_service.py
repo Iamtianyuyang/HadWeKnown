@@ -13,7 +13,7 @@ from typing import Any
 
 import yaml
 
-from backend.models.schemas import AgentState, DayUpdate
+from backend.models.schemas import AgentState, DaySummary, DayUpdate
 from backend.services.snapshot_service import SnapshotService
 from backend.ws.manager import manager
 from v1.agents.student_agent import StudentAgent
@@ -67,6 +67,7 @@ class SimulationService:
         self.llm_enable_batch: bool = False
         self.llm_batch_size: int = 4
         self.replay_days: dict[str, list[int]] = {"A": [], "B": []}
+        self.day_events_index: dict[str, list[dict[str, Any]]] = {"A": [], "B": []}
         self.logs: list[dict[str, Any]] = []
         self.log_seq: int = 0
         self.llm_calls_total: int = 0
@@ -210,6 +211,108 @@ class SimulationService:
 
     def list_agent_roster(self) -> list[dict[str, Any]]:
         return self._build_static_agent_state_rows()
+
+    @staticmethod
+    def _filter_fields(rows: list[dict[str, Any]], fields: str | None) -> list[dict[str, Any]]:
+        if not fields:
+            return rows
+        allowed = {field.strip() for field in fields.split(",") if field.strip()}
+        if not allowed:
+            return rows
+        return [{key: value for key, value in row.items() if key in allowed} for row in rows]
+
+    def get_agent_history_rows(
+        self,
+        agent_id: str,
+        timeline: str,
+        metrics: str | None = None,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        rows = list(self.results_store.get(timeline, {}).get(agent_id, []))
+        if metrics:
+            allowed = {"day", "agent_id", "name"}
+            allowed.update(part.strip() for part in metrics.split(",") if part.strip())
+            rows = [{key: value for key, value in row.items() if key in allowed} for row in rows]
+        if limit is not None and limit > 0:
+            rows = rows[-limit:]
+        return rows
+
+    def compute_day_summary(
+        self,
+        agents_data: list[dict[str, Any]],
+        timeline: str | None = None,
+        day: int | None = None,
+    ) -> dict[str, Any]:
+        resolved_timeline = timeline or str(self.sim_state.get("timeline", "A"))
+        resolved_day = int(day if day is not None else self.sim_state.get("current_day", 0))
+        if not agents_data:
+            return DaySummary(day=resolved_day, timeline=resolved_timeline).model_dump()
+
+        scores = [float(agent.get("score", 0.0) or 0.0) for agent in agents_data]
+        moods = [float(agent.get("mood", 0.0) or 0.0) for agent in agents_data]
+        anxieties = [float(agent.get("anxiety_level", 0.0) or 0.0) for agent in agents_data]
+        sleep_hours = [float(agent.get("sleep_hours", 0.0) or 0.0) for agent in agents_data]
+        study_hours = [float(agent.get("study_hours", 0.0) or 0.0) for agent in agents_data]
+        anomaly_count = sum(
+            1
+            for agent in agents_data
+            if agent.get("cheating_result") or float(agent.get("mood", 1.0) or 1.0) < 0.3
+        )
+        events = [
+            event["name"]
+            for event in self.day_events_index.get(resolved_timeline, [])
+            if int(event.get("day", -1)) == resolved_day
+        ]
+        return DaySummary(
+            day=resolved_day,
+            timeline=resolved_timeline,
+            avg_score=round(sum(scores) / max(1, len(scores)) * 2) / 2,
+            avg_mood=round(sum(moods) / max(1, len(moods)), 2),
+            avg_anxiety=round(sum(anxieties) / max(1, len(anxieties)), 2),
+            avg_sleep_hours=round(sum(sleep_hours) / max(1, len(sleep_hours)), 1),
+            avg_study_hours=round(sum(study_hours) / max(1, len(study_hours)), 1),
+            score_spread=round(max(scores) - min(scores), 2),
+            min_score=round(min(scores) * 2) / 2,
+            max_score=round(max(scores) * 2) / 2,
+            anomaly_count=anomaly_count,
+            events=events,
+        ).model_dump()
+
+    def get_heatmap_data(
+        self,
+        metric: str = "mood",
+        timeline: str = "A",
+        start_day: int = 0,
+        end_day: int | None = None,
+    ) -> dict[str, Any]:
+        rows_by_agent = self.results_store.get(timeline, {})
+        if end_day is None:
+            all_days = [int(row.get("day", 0)) for rows in rows_by_agent.values() for row in rows]
+            end_day = max(all_days, default=start_day)
+
+        agents = []
+        for agent_id, rows in rows_by_agent.items():
+            filtered = [row for row in rows if start_day <= int(row.get("day", 0)) <= end_day]
+            if not filtered:
+                continue
+            agents.append(
+                {
+                    "id": agent_id,
+                    "name": filtered[0].get("name", agent_id),
+                    "days": [row.get("day") for row in filtered],
+                    "values": [row.get(metric) for row in filtered],
+                }
+            )
+        return {
+            "metric": metric,
+            "timeline": timeline,
+            "start_day": start_day,
+            "end_day": end_day,
+            "agents": agents,
+        }
+
+    def list_events(self) -> list[dict[str, Any]]:
+        return [event for timeline_events in self.day_events_index.values() for event in timeline_events]
 
     def _build_static_agent_state_rows(self) -> list[dict[str, Any]]:
         cfg = _load_simulation_config(self.config_dir)
@@ -1302,6 +1405,12 @@ class SimulationService:
                             timeline=timeline,
                             agents=list(partial_state_by_id.values()),
                             event=exam_label,
+                            events=[exam_label] if exam_label else None,
+                            day_summary=self.compute_day_summary(
+                                [state.model_dump() for state in partial_state_by_id.values()],
+                                timeline=timeline,
+                                day=day,
+                            ),
                         ).model_dump()
                         await manager.broadcast(self.in_progress_day_update)
                 except BaseException:
@@ -1392,6 +1501,12 @@ class SimulationService:
                         timeline=timeline,
                         agents=list(partial_state_by_id.values()),
                         event=exam_label,
+                        events=[exam_label] if exam_label else None,
+                        day_summary=self.compute_day_summary(
+                            [state.model_dump() for state in partial_state_by_id.values()],
+                            timeline=timeline,
+                            day=day,
+                        ),
                     ).model_dump()
                     await manager.broadcast(self.in_progress_day_update)
 
@@ -1403,6 +1518,7 @@ class SimulationService:
                 self.results_store[timeline].setdefault(agent.id, []).append(
                     {
                         "day": day,
+                        "name": agent.name,
                         "score": row["daily_score"],
                         "exam_score": row["exam_score"],
                         "mood": row["mood"],
@@ -1425,7 +1541,28 @@ class SimulationService:
                 if self.runtime.request_interval_seconds > 0:
                     await asyncio.sleep(self.runtime.request_interval_seconds)
 
-            update = DayUpdate(day=day, timeline=timeline, agents=day_agents, event=exam_label)
+            if exam_label:
+                self.day_events_index[timeline].append(
+                    {
+                        "day": day,
+                        "timeline": timeline,
+                        "name": exam_label,
+                        "type": "exam" if "考" in exam_label else "event",
+                    }
+                )
+
+            update = DayUpdate(
+                day=day,
+                timeline=timeline,
+                agents=day_agents,
+                event=exam_label,
+                events=[exam_label] if exam_label else None,
+                day_summary=self.compute_day_summary(
+                    [agent.model_dump() for agent in day_agents],
+                    timeline=timeline,
+                    day=day,
+                ),
+            )
             self.latest_day_update = update.model_dump()
             self.in_progress_day_update = None
             rich_day_payload = self._build_rich_day_replay_payload(
@@ -1539,6 +1676,7 @@ class SimulationService:
         self._update_llm_log_context()
         self.results_store = {"A": {}, "B": {}}
         self.timeline_payloads = {}
+        self.day_events_index = {"A": [], "B": []}
         self._prepare_replay_dir("A", clear=True)
         self._prepare_replay_dir("B", clear=True)
 
@@ -1713,6 +1851,7 @@ class SimulationService:
         self.sim_state.update({"status": "idle", "timeline": "A", "current_day": 0})
         self.latest_day_update = None
         self.in_progress_day_update = None
+        self.day_events_index = {"A": [], "B": []}
         self.logs = []
         self.log_seq = 0
         self.llm_calls_total = 0

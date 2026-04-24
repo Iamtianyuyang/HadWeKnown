@@ -294,6 +294,37 @@ button { cursor: pointer; font: inherit; }
 .activity-tag[data-activity="课堂学习"] { background: #FAEEDA; color: #633806; }
 .activity-tag[data-activity="自习复习"] { background: #E8F0FF; color: #1D4AA8; }
 
+.floating-replay-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  width: min(780px, calc(100vw - 24px));
+  border: 1px solid var(--hk-border, #e8e5e0);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  box-shadow: 0 10px 28px rgba(24, 20, 16, 0.12);
+  z-index: 20;
+}
+
+.floating-replay-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hk-text, #1a1a1a);
+}
+
+.floating-replay-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--hk-text-muted, #6b645c);
+}
+
 /* === 回放模式样式 === */
 .replay-overlay {
   position: fixed;

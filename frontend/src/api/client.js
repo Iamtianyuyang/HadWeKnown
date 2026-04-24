@@ -4,3 +4,34 @@ export const api = axios.create({
   baseURL: 'http://localhost:8000',
   timeout: 30000,
 })
+
+export const simulationApi = {
+  getStatus: () => api.get('/simulation/status'),
+  getConfig: () => api.get('/simulation/config'),
+  getLogs: (params) => api.get('/simulation/logs', { params }),
+  getDaySummary: () => api.get('/simulation/day-summary'),
+  getHeatmapData: (params) => api.get('/simulation/heatmap-data', { params }),
+  getEvents: () => api.get('/simulation/events'),
+  start: (payload) => api.post('/simulation/start', payload),
+  pause: () => api.post('/simulation/pause'),
+  resume: () => api.post('/simulation/resume'),
+  stop: () => api.post('/simulation/stop'),
+  rollback: () => api.post('/simulation/rollback'),
+  snapshot: (tag) => api.post('/simulation/snapshot', null, { params: { tag } }),
+  saveConfig: (payload) => api.post('/simulation/config', payload),
+  setSpeed: (speed) => api.post('/simulation/speed', { speed }),
+}
+
+export const resultsApi = {
+  getCompare: () => api.get('/results/compare'),
+  getSankey: () => api.get('/results/compare/sankey'),
+  getReplayDays: (timeline) => api.get(`/results/replay/${timeline}/days`),
+  getReplayDay: (timeline, day) => api.get(`/results/replay/${timeline}/day/${day}`),
+}
+
+export const agentsApi = {
+  list: (params) => api.get('/agents', { params }),
+  roster: (params) => api.get('/agents/roster', { params }),
+  get: (agentId) => api.get(`/agents/${agentId}`),
+  history: (agentId, params) => api.get(`/agents/${agentId}/history`, { params }),
+}

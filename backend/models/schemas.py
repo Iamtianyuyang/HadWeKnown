@@ -33,6 +33,22 @@ class DayUpdate(BaseModel):
     agents: list[AgentState]
     event: Optional[str] = None
     events: Optional[list[str]] = None  # 当天所有环境事件
+    day_summary: Optional[dict] = None
+
+
+class DaySummary(BaseModel):
+    day: int
+    timeline: str
+    avg_score: float = 0.0
+    avg_mood: float = 0.0
+    avg_anxiety: float = 0.0
+    avg_sleep_hours: float = 0.0
+    avg_study_hours: float = 0.0
+    score_spread: float = 0.0
+    min_score: float = 0.0
+    max_score: float = 0.0
+    anomaly_count: int = 0
+    events: list[str] = []
 
 
 class SimulationStatus(BaseModel):

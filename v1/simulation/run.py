@@ -502,7 +502,7 @@ async def run_two_timelines(
     end_day: int | None = None,
     rewind_day: int | None = None,
     request_interval_seconds: float | None = None,
-    rng_seed: int | None = 42,
+    rng_seed: int | None = None,
 ) -> dict[str, Any]:
     cfg = _load_simulation_config(config_dir)
     run_params = _resolve_run_params(

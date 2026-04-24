@@ -1,7 +1,5 @@
 import { memo } from 'react'
-import Dialog from '@mui/material/Dialog'
-import DialogTitle from '@mui/material/DialogTitle'
-import DialogContent from '@mui/material/DialogContent'
+import Drawer from '@mui/material/Drawer'
 import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import Card from '@mui/material/Card'
@@ -138,13 +136,20 @@ export const StudentDetailPanel = memo(function StudentDetailPanel({ open, agent
     : '无'
   const showLiveSection = hasLiveUpdates(frameAgent, agent)
 
-  const dialogProps = isMobile
-    ? { fullScreen: true, maxWidth: false, fullWidth: false }
-    : { maxWidth: 'md', fullWidth: true }
-
   return (
-    <Dialog open={Boolean(open && agent)} onClose={onClose} {...dialogProps} PaperProps={{ sx: isMobile ? {} : { background: 'linear-gradient(180deg, #F7FBFA 0%, #EEF5F4 100%)' } }}>
-      <DialogTitle sx={{ p: 0 }}>
+    <Drawer
+      open={Boolean(open && agent)}
+      onClose={onClose}
+      anchor={isMobile ? 'bottom' : 'right'}
+      PaperProps={{
+        sx: {
+          width: isMobile ? '100%' : 'min(980px, 94vw)',
+          height: isMobile ? '88vh' : '100%',
+          background: 'linear-gradient(180deg, #F7FBFA 0%, #EEF5F4 100%)',
+        },
+      }}
+    >
+      <Box sx={{ p: 0 }}>
         <Box
           sx={{
             p: { xs: 1.5, sm: 2 },
@@ -172,8 +177,8 @@ export const StudentDetailPanel = memo(function StudentDetailPanel({ open, agent
             <Button size="small" variant="outlined" onClick={onClose}>关闭</Button>
           </Box>
         </Box>
-      </DialogTitle>
-      <DialogContent sx={{ p: { xs: 1.25, sm: 2 } }}>
+      </Box>
+      <Box sx={{ p: { xs: 1.25, sm: 2 }, overflowY: 'auto' }}>
         {showLiveSection ? (
           <Card variant="outlined" sx={{ p: { xs: 1.25, sm: 1.5 }, mb: 1.5, background: 'linear-gradient(180deg, rgba(255,255,255,0.98), rgba(236,246,244,0.88))' }}>
             <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'center', mb: 1 }}>
@@ -409,7 +414,7 @@ export const StudentDetailPanel = memo(function StudentDetailPanel({ open, agent
           <InfoRow label="模型请求类型" value={simConfig?.llm_request?.request_type || '--'} />
           <InfoRow label="模型名称" value={simConfig?.llm_request?.model || '--'} />
         </Card>
-      </DialogContent>
-    </Dialog>
+      </Box>
+    </Drawer>
   )
 })

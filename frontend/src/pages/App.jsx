@@ -1,18 +1,19 @@
-import { useState } from 'react'
-import { CompareView } from './CompareView'
-import { ParadoxView } from './ParadoxView'
-import { SimulationDashboard } from './SimulationDashboard'
-import { ReplayPanel } from '../components/ReplayPanel'
+import { useEffect, useMemo, useState } from 'react'
+
+import { resultsApi, simulationApi } from '../api/client'
+import { useMode } from '../contexts/ModeContext'
 import { useSimulationWS } from '../hooks/useSimulationWS'
-import { api } from '../api/client'
-import { useEffect } from 'react'
+import { OverviewPage } from './OverviewPage'
+import { ReplayView } from './ReplayView'
+import { TimelinePage } from './TimelinePage'
 
 export function App() {
-  const [tab, setTab] = useState('dashboard')
-  const [showReplay, setShowReplay] = useState(false)
-  const { dayData, connected } = useSimulationWS()
+  const { mode, toggleMode } = useMode()
+  const [page, setPage] = useState('overview')
+  const { dayData, connected, status: wsStatus, daySummary, events, dayCache } = useSimulationWS()
   const [status, setStatus] = useState(null)
   const [compareData, setCompareData] = useState({ summary: {}, agents: [] })
+  const [replayDays, setReplayDays] = useState({ A: [], B: [] })
   const [speed, setSpeed] = useState('normal')
   const [settings, setSettings] = useState({
     start_date: '',
@@ -35,13 +36,21 @@ export function App() {
     },
   })
 
-  const refreshStatus = () => api.get('/simulation/status').then((r) => setStatus(r.data))
-  const refreshCompare = () => api.get('/results/compare').then((r) => setCompareData(r.data))
+  const refreshStatus = () => simulationApi.getStatus().then((r) => setStatus(r.data))
+  const refreshCompare = () => resultsApi.getCompare().then((r) => setCompareData(r.data))
+  const refreshReplayDays = async () => {
+    const [a, b] = await Promise.all([
+      resultsApi.getReplayDays('A').catch(() => ({ data: { days: [] } })),
+      resultsApi.getReplayDays('B').catch(() => ({ data: { days: [] } })),
+    ])
+    setReplayDays({ A: a.data?.days || [], B: b.data?.days || [] })
+  }
 
   useEffect(() => {
     refreshStatus()
     refreshCompare()
-    api.get('/simulation/config').then((r) => {
+    refreshReplayDays()
+    simulationApi.getConfig().then((r) => {
       const run = r.data?.runtime || r.data?.run || {}
       const llm = r.data?.llm_request || {}
       setSettings((prev) => ({
@@ -63,18 +72,22 @@ export function App() {
           enable_batch_requests: llm.enable_batch_requests ?? prev.llm_request?.enable_batch_requests,
           batch_size: llm.batch_size ?? prev.llm_request?.batch_size,
           batch_format: llm.batch_format ?? prev.llm_request?.batch_format,
-          batch_format: llm.batch_format ?? prev.llm_request?.batch_format,
         },
       }))
     })
-    const t = setInterval(() => {
+    const timer = setInterval(() => {
       refreshStatus()
-      if (tab !== 'dashboard') refreshCompare()
-    }, 2000)
-    return () => clearInterval(t)
-  }, [tab])
+      if (page !== 'overview') refreshCompare()
+      refreshReplayDays()
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [page])
 
-  const runStart = () => api.post('/simulation/start', {
+  useEffect(() => {
+    if (wsStatus) setStatus(wsStatus)
+  }, [wsStatus])
+
+  const runStart = () => simulationApi.start({
     start_date: settings.start_date || undefined,
     start_day: Number(settings.start_day),
     end_day: Number(settings.end_day),
@@ -82,15 +95,16 @@ export function App() {
     request_interval_seconds: Number(settings.request_interval_seconds),
     rng_seed: settings.rng_seed === '' ? undefined : Number(settings.rng_seed),
   }).then(refreshStatus)
-  const runPause = () => api.post('/simulation/pause').then(refreshStatus)
-  const runResume = () => api.post('/simulation/resume').then(refreshStatus)
-  const runStop = () => api.post('/simulation/stop').then(refreshStatus)
-  const runRollback = () => api.post('/simulation/rollback').then(() => {
+  const runPause = () => simulationApi.pause().then(refreshStatus)
+  const runResume = () => simulationApi.resume().then(refreshStatus)
+  const runStop = () => simulationApi.stop().then(refreshStatus)
+  const runRollback = () => simulationApi.rollback().then(() => {
     refreshStatus()
     refreshCompare()
+    refreshReplayDays()
   })
-  const runSnapshot = () => api.post('/simulation/snapshot', null, { params: { tag: `manual_day_${status?.current_day ?? 0}` } })
-  const saveSettings = () => api.post('/simulation/config', {
+  const runSnapshot = () => simulationApi.snapshot(`manual_day_${status?.current_day ?? 0}`).catch(() => null)
+  const saveSettings = () => simulationApi.saveConfig({
     start_date: settings.start_date || undefined,
     start_day: Number(settings.start_day),
     end_day: Number(settings.end_day),
@@ -98,7 +112,7 @@ export function App() {
     request_interval_seconds: Number(settings.request_interval_seconds),
     rng_seed: settings.rng_seed === '' ? undefined : Number(settings.rng_seed),
     llm_request: settings.llm_request,
-  }).then(() => api.get('/simulation/config')).then((r) => {
+  }).then(() => simulationApi.getConfig()).then((r) => {
     const run = r.data?.runtime || r.data?.run || {}
     const llm = r.data?.llm_request || {}
     setSettings((prev) => ({
@@ -119,15 +133,15 @@ export function App() {
         cache_semantic_key: llm.cache_semantic_key ?? prev.llm_request?.cache_semantic_key,
         enable_batch_requests: llm.enable_batch_requests ?? prev.llm_request?.enable_batch_requests,
         batch_size: llm.batch_size ?? prev.llm_request?.batch_size,
+        batch_format: llm.batch_format ?? prev.llm_request?.batch_format,
       },
     }))
   })
   const changeSpeed = (next) => {
     setSpeed(next)
-    api.post('/simulation/speed', { speed: next }).then(refreshStatus)
+    simulationApi.setSpeed(next).then(refreshStatus)
   }
 
-  // 按钮状态逻辑
   const isRunning = status?.status === 'running'
   const isPaused = status?.status === 'paused'
   const isStopped = status?.status === 'stopped' || status?.status === 'idle' || !status?.status
@@ -140,6 +154,19 @@ export function App() {
   const canStop = isRunning || isPaused
   const canRollback = isDoneA
   const canSnapshot = isRunning || isPaused || isDoneA
+
+  const activeTimeline = String(status?.timeline || dayData?.timeline || 'A').toUpperCase()
+  const activeReplayDays = replayDays[activeTimeline] || []
+  const replayTargetDay = useMemo(() => {
+    if (!activeReplayDays.length) return null
+    const liveDay = Number(dayData?.day ?? status?.current_day ?? 0)
+    const valid = activeReplayDays.filter((day) => day <= liveDay)
+    if (valid.length) return Math.max(...valid)
+    return Math.min(...activeReplayDays)
+  }, [activeReplayDays, dayData?.day, status?.current_day])
+  const replayHint = replayTargetDay === null
+    ? '当前还没有可回放天数，先运行 Timeline A。'
+    : `已缓存 ${activeTimeline} 时间线至第 ${replayTargetDay} 天，可在回放工作台按天查看。`
 
   const badgeClass = isRunning
     ? 'badge badge-running'
@@ -160,6 +187,23 @@ export function App() {
               ? '未启动'
               : '未启动'
 
+  const currentView = page === 'overview'
+    ? (
+      <OverviewPage
+        dayData={dayData}
+        daySummary={daySummary}
+        events={events}
+        connected={connected}
+        status={status}
+        settings={settings}
+        onSettingsChange={(key, value) => setSettings((prev) => ({ ...prev, [key]: value }))}
+        onSaveSettings={saveSettings}
+      />
+    )
+    : page === 'timeline'
+      ? <TimelinePage compareData={compareData} onRefreshCompare={refreshCompare} />
+      : <ReplayView replayHint={replayHint} dayCache={dayCache} />
+
   return (
     <div>
       <div className="nav">
@@ -168,12 +212,14 @@ export function App() {
             <div className="logo">
               <img className="logo-icon" src="/brand/had_we_known_icon.svg" alt="Had We Known Icon" />
             </div>
-            <button type="button" className={`nav-tab ${tab === 'dashboard' ? 'active' : ''}`} onClick={() => setTab('dashboard')}>模拟看板</button>
-            <button type="button" className={`nav-tab ${tab === 'compare' ? 'active' : ''}`} onClick={() => setTab('compare')}>时间线对比</button>
-            <button type="button" className={`nav-tab ${tab === 'paradox' ? 'active' : ''}`} onClick={() => setTab('paradox')}>悖论案例</button>
-            <button type="button" className={`nav-tab ${showReplay ? 'active' : ''}`} onClick={() => setShowReplay(true)}>⏪ 历史回放</button>
+            <button type="button" className={`nav-tab ${page === 'overview' ? 'active' : ''}`} onClick={() => setPage('overview')}>概览</button>
+            <button type="button" className={`nav-tab ${page === 'timeline' ? 'active' : ''}`} onClick={() => setPage('timeline')}>时间线</button>
+            <button type="button" className={`nav-tab ${page === 'replay' ? 'active' : ''}`} onClick={() => setPage('replay')}>回放</button>
           </div>
           <div className="nav-right">
+            <button type="button" className="ctrl-btn" onClick={toggleMode}>
+              {mode === 'professional' ? '专业模式' : '简化模式'}
+            </button>
             <span className={badgeClass}>{badgeText}</span>
             <span className="badge">{connected ? 'WS 已连接' : 'WS 断开'}</span>
             <label className="speed-inline">
@@ -193,23 +239,25 @@ export function App() {
           </div>
         </div>
       </div>
-      <div style={{ display: tab === 'dashboard' ? 'block' : 'none' }}>
-        <SimulationDashboard
-          dayData={dayData}
-          connected={connected}
-          status={status}
-          settings={settings}
-          onSettingsChange={(k, v) => setSettings((prev) => ({ ...prev, [k]: v }))}
-          onSaveSettings={saveSettings}
-        />
+      {currentView}
+      <div className="floating-replay-bar">
+        <div>
+          <div className="floating-replay-title">实时回看</div>
+          <div className="floating-replay-sub">
+            {replayTargetDay === null
+              ? '暂无可回放天数'
+              : `${activeTimeline} · Day ${replayTargetDay} 可回放`}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="ctrl-btn primary"
+          disabled={replayTargetDay === null}
+          onClick={() => setPage('replay')}
+        >
+          打开回放
+        </button>
       </div>
-      <div style={{ display: tab === 'compare' ? 'block' : 'none' }}>
-        <CompareView active={tab === 'compare'} data={compareData} onRefresh={refreshCompare} />
-      </div>
-      <div style={{ display: tab === 'paradox' ? 'block' : 'none' }}>
-        <ParadoxView data={compareData} />
-      </div>
-      {showReplay && <ReplayPanel onClose={() => setShowReplay(false)} />}
     </div>
   )
 }

@@ -52,10 +52,11 @@ class StudentAgent:
         if isinstance(subjects_data, dict) and all(
             isinstance(v, (int, float)) for v in subjects_data.values()
         ):
-            self.subject_manager = SubjectManager(initial_scores=subjects_data)
+            self.subject_manager = SubjectManager(initial_scores=subjects_data, score_model=score_model)
         else:
             self.subject_manager = SubjectManager(
-                total_score=self.custom_data_pool.get("score", 500)
+                total_score=self.custom_data_pool.get("score", 500),
+                score_model=score_model,
             )
         self.custom_data_pool["score"] = self.subject_manager.total_score()
         self.custom_data_pool["subjects"] = self.subject_manager.to_dict()

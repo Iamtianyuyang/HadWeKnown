@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 
-from backend.models.schemas import SaveRunConfigRequest, SimulationStatus, SpeedRequest, StartRequest
+from backend.models.schemas import DaySummary, SaveRunConfigRequest, SimulationStatus, SpeedRequest, StartRequest
 from backend.services.simulation_service import simulation_service
 
 router = APIRouter()
@@ -48,8 +48,40 @@ async def get_status():
 
 
 @router.get("/logs")
-async def get_logs(since: int = 0, limit: int = 200):
-    return simulation_service.get_logs(since=since, limit=limit)
+async def get_logs(since: int = 0, limit: int = 200, include_debug: bool = False):
+    return simulation_service.get_logs(since=since, limit=limit, include_debug=include_debug)
+
+
+@router.get("/day-summary", response_model=DaySummary)
+async def get_day_summary():
+    update = simulation_service.latest_day_update or simulation_service.in_progress_day_update
+    if update is None:
+        return DaySummary(day=0, timeline=str(simulation_service.sim_state.get("timeline", "A")))
+    if update.get("day_summary"):
+        return update["day_summary"]
+    return simulation_service.compute_day_summary(
+        update.get("agents", []),
+        timeline=update.get("timeline"),
+        day=update.get("day"),
+    )
+
+
+@router.get("/heatmap-data")
+async def get_heatmap_data(
+    metric: str = "mood",
+    timeline: str = "A",
+    start_day: int = 0,
+    end_day: Optional[int] = None,
+):
+    key = str(timeline).upper()
+    if key not in {"A", "B"}:
+        raise HTTPException(status_code=400, detail="timeline must be A or B")
+    return simulation_service.get_heatmap_data(metric=metric, timeline=key, start_day=start_day, end_day=end_day)
+
+
+@router.get("/events")
+async def get_events():
+    return {"events": simulation_service.list_events()}
 
 
 @router.get("/config")

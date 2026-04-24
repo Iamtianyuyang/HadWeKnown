@@ -1,14 +1,35 @@
 import { useEffect, useState } from 'react'
 
+import { simulationApi } from '../api/client'
+
 export function useSimulationWS() {
   const [dayData, setDayData] = useState(null)
   const [connected, setConnected] = useState(false)
+  const [status, setStatus] = useState(null)
+  const [daySummary, setDaySummary] = useState(null)
+  const [events, setEvents] = useState([])
+  const [dayCache, setDayCache] = useState({ A: {}, B: {} })
 
   useEffect(() => {
     let ws = null
     let heartbeat = null
     let reconnectTimer = null
     let closedByUser = false
+
+    const refreshSideData = async () => {
+      try {
+        const [statusRes, summaryRes, eventsRes] = await Promise.all([
+          simulationApi.getStatus(),
+          simulationApi.getDaySummary(),
+          simulationApi.getEvents(),
+        ])
+        setStatus(statusRes.data)
+        setDaySummary(summaryRes.data)
+        setEvents(eventsRes.data?.events || [])
+      } catch {
+        // keep websocket resilient even if side fetches fail
+      }
+    }
 
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
     const wsUrl = `${proto}://localhost:8000/ws/simulation`
@@ -18,11 +39,40 @@ export function useSimulationWS() {
       ws.onopen = () => {
         setConnected(true)
         ws.send('hello')
+        refreshSideData()
         heartbeat = setInterval(() => {
           if (ws && ws.readyState === WebSocket.OPEN) ws.send('ping')
         }, 5000)
       }
-      ws.onmessage = (e) => setDayData(JSON.parse(e.data))
+      ws.onmessage = (e) => {
+        const payload = JSON.parse(e.data)
+        setDayData(payload)
+        if (payload?.day_summary) setDaySummary(payload.day_summary)
+        if (Array.isArray(payload?.events)) {
+          setEvents((prev) => {
+            const next = [...prev]
+            payload.events.forEach((name) => {
+              if (!name) return
+              const exists = next.some((event) => event.day === payload.day && event.timeline === payload.timeline && event.name === name)
+              if (!exists) {
+                next.push({ day: payload.day, timeline: payload.timeline, name, type: 'event' })
+              }
+            })
+            return next
+          })
+        }
+        const timeline = String(payload?.timeline || 'A').toUpperCase()
+        const day = Number(payload?.day)
+        if (!Number.isNaN(day)) {
+          setDayCache((prev) => ({
+            ...prev,
+            [timeline]: {
+              ...(prev[timeline] || {}),
+              [day]: payload,
+            },
+          }))
+        }
+      }
       ws.onclose = () => {
         setConnected(false)
         if (heartbeat) clearInterval(heartbeat)
@@ -32,6 +82,7 @@ export function useSimulationWS() {
     }
 
     connect()
+    refreshSideData()
     return () => {
       closedByUser = true
       if (heartbeat) clearInterval(heartbeat)
@@ -40,5 +91,5 @@ export function useSimulationWS() {
     }
   }, [])
 
-  return { dayData, connected }
+  return { dayData, connected, status, daySummary, events, dayCache }
 }

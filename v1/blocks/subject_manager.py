@@ -45,7 +45,11 @@ class SubjectManager:
         self,
         initial_scores: dict[str, float] | None = None,
         total_score: float | None = None,
+        score_model: dict | None = None,
     ) -> None:
+        sm = score_model or {}
+        self._score_min = float(sm.get("score_min", 200.0))
+        self._score_max = float(sm.get("score_max", 750.0))
         self.subjects: dict[str, SubjectState] = {}
         if initial_scores is not None:
             for name in self.SUBJECTS:
@@ -60,10 +64,61 @@ class SubjectManager:
                 sc = avg_rate * mx
                 ability = min(1.0, sc / (mx * 0.9))
                 self.subjects[name] = SubjectState(score=sc, max_score=mx, ability=ability)
+        self._clamp_total_score()
         self._update_weak_labels()
 
     def total_score(self) -> float:
         return sum(s.score for s in self.subjects.values())
+
+    def _clamp_total_score(self) -> None:
+        total = self.total_score()
+        if not self.subjects:
+            return
+        if self._score_min <= total <= self._score_max:
+            return
+
+        target = self._score_min if total < self._score_min else self._score_max
+        if total <= 0:
+            max_total = sum(s.max_score for s in self.subjects.values())
+            if max_total <= 0:
+                return
+            for s in self.subjects.values():
+                s.score = target * (s.max_score / max_total)
+            return
+
+        scale = target / total
+        for s in self.subjects.values():
+            s.score = max(0.0, min(s.max_score, s.score * scale))
+
+        adjusted_total = self.total_score()
+        if adjusted_total <= 0:
+            return
+        if abs(adjusted_total - target) < 0.01:
+            return
+
+        remainder = target - adjusted_total
+        ordered = sorted(
+            self.subjects.values(),
+            key=lambda subject: subject.max_score - subject.score,
+            reverse=remainder > 0,
+        )
+        for subject in ordered:
+            if abs(remainder) < 0.01:
+                break
+            if remainder > 0:
+                headroom = subject.max_score - subject.score
+                if headroom <= 0:
+                    continue
+                delta = min(headroom, remainder)
+                subject.score += delta
+                remainder -= delta
+            else:
+                reducible = subject.score
+                if reducible <= 0:
+                    continue
+                delta = min(reducible, -remainder)
+                subject.score -= delta
+                remainder += delta
 
     def get_weak_subjects(self) -> list[str]:
         return [name for name, s in self.subjects.items() if s.is_weak]
@@ -151,6 +206,7 @@ class SubjectManager:
             s.ability = min(1.0, s.ability + 0.001 * abs(delta) * self.GROWTH_RATES[name])
             deltas[name] = round(delta, 4)
 
+        self._clamp_total_score()
         self._update_weak_labels()
         return deltas
 
@@ -160,9 +216,12 @@ class SubjectManager:
     @classmethod
     def from_dict(cls, data: dict) -> SubjectManager:
         mgr = cls.__new__(cls)
+        mgr._score_min = 200.0
+        mgr._score_max = 750.0
         mgr.subjects = {}
         for name in cls.SUBJECTS:
             d = data[name]
             mgr.subjects[name] = SubjectState(**d)
+        mgr._clamp_total_score()
         mgr._update_weak_labels()
         return mgr
