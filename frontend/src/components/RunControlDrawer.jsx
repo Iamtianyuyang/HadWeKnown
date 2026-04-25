@@ -9,6 +9,7 @@ export function RunControlDrawer({
   open, onClose, status, settings, onSettingsChange, onSaveSettings,
   onStart, onPause, onResume, onStop, onRollback, onSnapshot,
   speed, onSpeedChange, onSave, llmStatus, onOpenLogs,
+  autoRunB, onToggleAutoRunB,
 }) {
 
   const isRunning = status?.status === 'running'
@@ -86,6 +87,21 @@ export function RunControlDrawer({
                 <MenuItem value="max">最快</MenuItem>
               </Select>
             </FormControl>
+          </Box>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1 }}>
+            <Box
+              onClick={onToggleAutoRunB}
+              sx={{
+                width: 36, height: 20, borderRadius: 10, cursor: 'pointer', position: 'relative',
+                bgcolor: autoRunB ? '#2e7d32' : '#ccc', transition: 'background 0.2s',
+              }}
+            >
+              <Box sx={{
+                width: 16, height: 16, borderRadius: '50%', bgcolor: '#fff', position: 'absolute', top: 2,
+                transition: 'left 0.2s', left: autoRunB ? 18 : 2,
+              }} />
+            </Box>
+            <Typography sx={{ color: t.textMuted, fontSize: 12 }}>A 完成后自动运行 B</Typography>
           </Box>
         </Section>
 

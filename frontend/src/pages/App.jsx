@@ -23,6 +23,7 @@ export function App() {
   const [compareData, setCompareData] = useState({ summary: {}, agents: [] })
   const [speed, setSpeed] = useState('normal')
   const [controlDrawerOpen, setControlDrawerOpen] = useState(false)
+  const [autoRunB, setAutoRunB] = useState(true)
   const [settings, setSettings] = useState({
     start_date: '',
     start_day: 0,
@@ -69,6 +70,18 @@ export function App() {
       didAutoSaveRef.current = false
     }
   }, [status?.status])
+
+  // Auto-run Timeline B after A completes
+  const didAutoRollbackRef = useRef(false)
+  useEffect(() => {
+    if (status?.status === 'done_a' && autoRunB && !didAutoRollbackRef.current) {
+      didAutoRollbackRef.current = true
+      runRollback()
+    }
+    if (status?.status !== 'done_a') {
+      didAutoRollbackRef.current = false
+    }
+  }, [status?.status, autoRunB])
 
   useEffect(() => {
     if (wsStatus) setStatus(wsStatus)
@@ -139,6 +152,8 @@ export function App() {
         onSave={() => simulationApi.saveCurrentSession(`manual_${new Date().toISOString().slice(0, 16).replace('T', '_')}`)}
         llmStatus={status?.llm || {}}
         onOpenLogs={() => {}}
+        autoRunB={autoRunB}
+        onToggleAutoRunB={() => setAutoRunB((v) => !v)}
       />
       <Box sx={{ pb: 8 }}>
         {currentView}
