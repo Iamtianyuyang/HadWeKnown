@@ -110,22 +110,20 @@ export function RunControlDrawer({
         <Section title="参数">
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
             {[
-              { key: 'start_day', label: '起始天', value: settings?.start_day ?? 0 },
-              { key: 'end_day', label: '结束天', value: settings?.end_day ?? 10 },
-              { key: 'rewind_day', label: '回溯天', value: settings?.rewind_day ?? 5 },
-              { key: 'request_interval_seconds', label: '间隔(秒)', value: settings?.request_interval_seconds ?? 0 },
-              { key: 'rng_seed', label: '随机种子', value: settings?.rng_seed ?? '' },
+              { key: 'start_day', label: '起始天', default: settings?.start_day ?? 0 },
+              { key: 'end_day', label: '结束天', default: settings?.end_day ?? 10 },
+              { key: 'rewind_day', label: '回溯天', default: settings?.rewind_day ?? 5 },
+              { key: 'request_interval_seconds', label: '间隔(秒)', default: settings?.request_interval_seconds ?? 0 },
+              { key: 'rng_seed', label: '随机种子', default: settings?.rng_seed ?? '' },
             ].map((f) => (
               <TextField key={f.key} size="small" label={f.label} type="text" inputMode="numeric"
-                value={f.value}
-                onChange={(e) => {
-                  const raw = e.target.value
+                defaultValue={f.default}
+                onBlur={(e) => {
+                  const cleaned = e.target.value.replace(/[^0-9.-]/g, '')
                   if (f.key === 'rng_seed') {
-                    onSettingsChange('rng_seed', raw === '' ? '' : Number(raw))
+                    onSettingsChange(f.key, cleaned === '' ? '' : Number(cleaned))
                   } else {
-                    if (raw === '' || raw === '-' || raw === '.') return
-                    const num = Number(raw)
-                    if (!isNaN(num)) onSettingsChange(f.key, num)
+                    onSettingsChange(f.key, cleaned === '' ? 0 : Number(cleaned))
                   }
                 }}
                 sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2, bgcolor: t.surface }, '& .MuiInputLabel-root': { color: t.textMuted } }} />
