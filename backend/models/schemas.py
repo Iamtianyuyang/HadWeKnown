@@ -5,6 +5,22 @@ from typing import Optional
 from pydantic import BaseModel
 
 
+class TeacherInteraction(BaseModel):
+    id: str
+    day: int
+    timeline: str
+    source: str
+    scope: str
+    teacher_role: str
+    target_agent_ids: list[str] = []
+    message: str
+    intent: Optional[str] = None
+    tone: Optional[str] = None
+    student_interpretation: Optional[str] = None
+    state_effect_summary: Optional[str] = None
+    visibility: list[str] = []
+
+
 class AgentState(BaseModel):
     id: str
     name: str
@@ -25,6 +41,15 @@ class AgentState(BaseModel):
     day: int
     last_decision: Optional[str] = None
     future_memory: Optional[str] = None
+    motivation: Optional[float] = None
+    confidence: Optional[float] = None
+    stress_response: Optional[str] = None
+    teacher_trust: Optional[float] = None
+    strategy_clarity: Optional[float] = None
+    fatigue: Optional[float] = None
+    discipline_risk: Optional[float] = None
+    support_need: Optional[float] = None
+    recent_teacher_interactions: Optional[list[TeacherInteraction]] = None
 
 
 class DayUpdate(BaseModel):
