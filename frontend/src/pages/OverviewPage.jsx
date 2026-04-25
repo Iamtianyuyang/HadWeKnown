@@ -1,61 +1,93 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
-import { useMode } from '../contexts/ModeContext'
-import { SimulationDashboard } from './SimulationDashboard'
+import { Box, Paper } from '@mui/material'
 
-function value(value, digits = 1) {
-  const n = Number(value)
-  if (Number.isNaN(n)) return '--'
-  return n.toFixed(digits)
-}
+import { agentsApi, simulationApi } from '../api/client'
+import { AnomalyEvents } from '../components/AnomalyEvents'
+import { ChartsGroup } from '../components/ChartsGroup'
+import { HeroCard } from '../components/HeroCard'
+import { ParadoxQuickView } from '../components/ParadoxQuickView'
+import { StudentDrawer } from '../components/StudentDrawer'
+import { StudentGallery } from '../components/StudentGallery'
+import { TeacherEventFeed } from '../components/TeacherEventFeed'
+import { TeacherPanel } from '../components/TeacherPanel'
 
-export function OverviewPage({ daySummary, events, ...dashboardProps }) {
-  const { isProfessional } = useMode()
-  const latestEvents = useMemo(() => {
-    const list = Array.isArray(events) ? [...events] : []
-    return list.sort((a, b) => Number(b.day || 0) - Number(a.day || 0)).slice(0, 3)
-  }, [events])
+export function OverviewPage({ dayData, daySummary, events, status, compareData, onGoTimeline }) {
+  const [agents, setAgents] = useState([])
+  const [selectedAgentId, setSelectedAgentId] = useState(null)
+  const [teacherEvents, setTeacherEvents] = useState([])
+
+  useEffect(() => {
+    agentsApi.list().then((r) => setAgents(r.data || [])).catch(() => {})
+  }, [dayData])
+
+  useEffect(() => {
+    simulationApi.getTeacherInteractions().then((r) => setTeacherEvents(r.data?.events || [])).catch(() => {})
+  }, [dayData])
+
+  const handleTeacherSubmit = (payload) => {
+    simulationApi.createTeacherInteraction(payload).then(() => {
+      simulationApi.getTeacherInteractions().then((r) => setTeacherEvents(r.data?.events || []))
+    }).catch(() => {})
+  }
+
+  const selectedAgent = useMemo(() => {
+    return agents.find((a) => a?.id === selectedAgentId) || dayData?.agents?.find((a) => a?.id === selectedAgentId)
+  }, [agents, dayData, selectedAgentId])
+
+  const handleSelectAgent = (agent) => {
+    setSelectedAgentId(agent?.id || null)
+  }
 
   return (
-    <div>
-      <div className="page" style={{ paddingBottom: 0 }}>
-        <div className="stats-row">
-          <div className="stat-card">
-            <div className="stat-label">平均分</div>
-            <div className="stat-val">{value(daySummary?.avg_score, 1)}</div>
-            <div className="stat-sub">分差 {value(daySummary?.score_spread, 1)}</div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-label">平均情绪</div>
-            <div className="stat-val">{value(daySummary?.avg_mood, 2)}</div>
-            <div className="stat-sub">焦虑 {value(daySummary?.avg_anxiety, 2)}</div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-label">睡眠 / 学习</div>
-            <div className="stat-val">{value(daySummary?.avg_sleep_hours, 1)}h</div>
-            <div className="stat-sub">学习 {value(daySummary?.avg_study_hours, 1)}h</div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-label">异常计数</div>
-            <div className="stat-val">{value(daySummary?.anomaly_count, 0)}</div>
-            <div className="stat-sub">当日需关注行为</div>
-          </div>
-        </div>
+    <Box sx={{ p: 3, pb: 10, display: 'flex', flexDirection: 'column', gap: 3 }}>
+      <Box sx={{ animation: 'fadeIn 0.4s ease forwards' }}>
+        <HeroCard daySummary={daySummary} events={events} agents={agents} />
+      </Box>
+      <Box sx={{ animation: 'fadeIn 0.45s ease forwards' }}>
+        <Paper sx={{ p: 3, borderRadius: 4, border: '1px solid #e8e5e0', bgcolor: '#fff' }}>
+          <StudentGallery
+            agents={dayData?.agents || agents}
+            selectedAgentId={selectedAgentId}
+            onSelectAgent={handleSelectAgent}
+          />
+        </Paper>
+      </Box>
+      <Box sx={{ animation: 'fadeIn 0.5s ease forwards' }}>
+        <ChartsGroup agents={dayData?.agents || agents} daySummary={daySummary} />
+      </Box>
+      <Box sx={{ animation: 'fadeIn 0.55s ease forwards' }}>
+        <Paper sx={{ p: 3, borderRadius: 4, border: '1px solid #e8e5e0', bgcolor: '#fff' }}>
+          <AnomalyEvents agents={dayData?.agents || agents} />
+        </Paper>
+      </Box>
+      <Box sx={{ animation: 'fadeIn 0.6s ease forwards' }}>
+        <Paper sx={{ p: 3, borderRadius: 4, border: '1px solid #e8e5e0', bgcolor: '#fff' }}>
+          <ParadoxQuickView compareData={compareData} onGoTimeline={onGoTimeline} />
+        </Paper>
+      </Box>
+      <Box sx={{ animation: 'fadeIn 0.65s ease forwards' }}>
+        <TeacherPanel onSubmit={handleTeacherSubmit} />
+      </Box>
+      <Box sx={{ animation: 'fadeIn 0.7s ease forwards' }}>
+        <TeacherEventFeed events={teacherEvents} />
+      </Box>
 
-        <div className="panel" style={{ marginBottom: 10 }}>
-          <div className="panel-title">近期事件</div>
-          {latestEvents.length ? (
-            latestEvents.map((event) => (
-              <div key={`${event.timeline}-${event.day}-${event.name}`} className="stat-sub" style={{ marginBottom: 6 }}>
-                {event.timeline} · Day {event.day} · {event.name}
-              </div>
-            ))
-          ) : (
-            <div className="stat-sub">暂无可展示事件</div>
-          )}
-        </div>
-      </div>
-      <SimulationDashboard {...dashboardProps} compact={!isProfessional} />
-    </div>
+      <StudentDrawer
+        open={Boolean(selectedAgentId)}
+        agent={selectedAgent}
+        onClose={() => setSelectedAgentId(null)}
+        onPrev={() => {
+          const list = dayData?.agents || agents
+          const idx = list.findIndex((a) => a?.id === selectedAgentId)
+          if (idx > 0) setSelectedAgentId(list[idx - 1]?.id)
+        }}
+        onNext={() => {
+          const list = dayData?.agents || agents
+          const idx = list.findIndex((a) => a?.id === selectedAgentId)
+          if (idx >= 0 && idx < list.length - 1) setSelectedAgentId(list[idx + 1]?.id)
+        }}
+      />
+    </Box>
   )
 }
