@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogTitle, IconButton, Tab, Tabs, Typography }
 
 import CloseIcon from '@mui/icons-material/Close'
 
-import { resultsApi } from '../api/client'
+import { agentsApi, resultsApi } from '../api/client'
 import { DecisionComparisonView } from './DecisionComparisonView'
 import { DecisionEffectChart } from './DecisionEffectChart'
 import { DecisionTimeline } from './DecisionTimeline'
@@ -19,7 +19,42 @@ export function ComparisonDialog({ open, agentId, agentName, onClose }) {
       setTimeline(null)
       return
     }
-    resultsApi.getAgentTimeline(agentId).then((r) => setTimeline(r.data)).catch(() => setTimeline(undefined))
+    const metrics = 'score,mood,anxiety_level,subject_scores,decision,future_memory,day'
+    resultsApi.getAgentTimeline(agentId).then((r) => {
+      const data = r.data
+      const hasData = data?.timeline_a?.length > 0 || data?.timeline_b?.length > 0
+      if (hasData) {
+        setTimeline(data)
+      } else {
+        // Fallback: read from in-memory store (during live simulation)
+        Promise.all([
+          agentsApi.history(agentId, { timeline: 'A', metrics, limit: 100 }),
+          agentsApi.history(agentId, { timeline: 'B', metrics, limit: 100 }),
+        ]).then(([aRes, bRes]) => {
+          const a = Array.isArray(aRes.data) ? aRes.data : []
+          const b = Array.isArray(bRes.data) ? bRes.data : []
+          if (a.length > 0 || b.length > 0) {
+            setTimeline({ timeline_a: a, timeline_b: b })
+          } else {
+            setTimeline(undefined)
+          }
+        }).catch(() => setTimeline(undefined))
+      }
+    }).catch(() => {
+      // Fallback on error too
+      Promise.all([
+        agentsApi.history(agentId, { timeline: 'A', metrics, limit: 100 }),
+        agentsApi.history(agentId, { timeline: 'B', metrics, limit: 100 }),
+      ]).then(([aRes, bRes]) => {
+        const a = Array.isArray(aRes.data) ? aRes.data : []
+        const b = Array.isArray(bRes.data) ? bRes.data : []
+        if (a.length > 0 || b.length > 0) {
+          setTimeline({ timeline_a: a, timeline_b: b })
+        } else {
+          setTimeline(undefined)
+        }
+      }).catch(() => setTimeline(undefined))
+    })
   }, [open, agentId])
 
   const tabs = [

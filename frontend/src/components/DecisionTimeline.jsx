@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import { Box, Paper, Typography } from '@mui/material'
 
 export function DecisionTimeline({ timeline }) {
   const [hoverDay, setHoverDay] = useState(null)
+  const leaveTimerRef = useRef(null)
   const timelineA = timeline?.timeline_a || []
   const timelineB = timeline?.timeline_b || []
 
@@ -42,6 +43,15 @@ export function DecisionTimeline({ timeline }) {
   const maxDay = daysWithDecisions[daysWithDecisions.length - 1]?.day || 1
   const hoverData = hoverDay ? daysWithDecisions.find((d) => d.day === hoverDay) : null
 
+  const handleEnter = (day) => {
+    if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current)
+    setHoverDay(day)
+  }
+
+  const handleLeave = () => {
+    leaveTimerRef.current = setTimeout(() => setHoverDay(null), 150)
+  }
+
   return (
     <Box>
       <Box sx={{ mb: 1 }}>
@@ -53,8 +63,8 @@ export function DecisionTimeline({ timeline }) {
           {daysWithDecisions.map((d) => (
             <Box
               key={`a-${d.day}`}
-              onMouseEnter={() => setHoverDay(d.day)}
-              onMouseLeave={() => setHoverDay(null)}
+              onMouseEnter={() => handleEnter(d.day)}
+              onMouseLeave={handleLeave}
               sx={{
                 position: 'absolute',
                 top: 10,
@@ -85,8 +95,8 @@ export function DecisionTimeline({ timeline }) {
           {daysWithDecisions.map((d) => (
             <Box
               key={`b-${d.day}`}
-              onMouseEnter={() => setHoverDay(d.day)}
-              onMouseLeave={() => setHoverDay(null)}
+              onMouseEnter={() => handleEnter(d.day)}
+              onMouseLeave={handleLeave}
               sx={{
                 position: 'absolute',
                 top: 10,
@@ -109,7 +119,11 @@ export function DecisionTimeline({ timeline }) {
       </Box>
 
       {hoverData && (
-        <Paper sx={{ p: 1.5, borderRadius: 2, bgcolor: '#fffbee', border: '1px solid #ffc107' }}>
+        <Paper
+          onMouseEnter={() => handleEnter(hoverData.day)}
+          onMouseLeave={handleLeave}
+          sx={{ p: 1.5, borderRadius: 2, bgcolor: '#fffbee', border: '1px solid #ffc107' }}
+        >
           <Typography variant="caption" sx={{ fontWeight: 700 }}>第 {hoverData.day} 天</Typography>
           <Box sx={{ mt: 0.5 }}>
             <Typography variant="caption" sx={{ color: '#6b7fd3' }}>A: </Typography>
