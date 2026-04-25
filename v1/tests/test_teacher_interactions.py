@@ -1,4 +1,5 @@
 from backend.models.schemas import AgentState, TeacherInteraction
+from v1.teacher.interaction import build_teacher_interaction, clamp_soft_state_delta
 
 
 def test_agent_state_exposes_soft_state_fields():
@@ -64,3 +65,25 @@ def test_teacher_interaction_default_fields():
     assert event.student_interpretation is None
     assert event.state_effect_summary is None
     assert event.visibility == []
+
+
+def test_build_teacher_interaction_defaults_visibility():
+    event = build_teacher_interaction(
+        day=2,
+        timeline="A",
+        source="user_teacher",
+        scope="individual",
+        teacher_role="数学老师",
+        target_agent_ids=["agent_001"],
+        message="先把压轴题拆开。",
+    )
+    assert event["visibility"] == ["overview", "student_detail", "replay"]
+    assert event["scope"] == "individual"
+    assert event["teacher_role"] == "数学老师"
+
+
+def test_clamp_soft_state_delta_limits_extreme_values():
+    assert clamp_soft_state_delta(0.9) == 0.12
+    assert clamp_soft_state_delta(-0.9) == -0.12
+    assert clamp_soft_state_delta(0.05) == 0.05
+    assert clamp_soft_state_delta(-0.05) == -0.05
