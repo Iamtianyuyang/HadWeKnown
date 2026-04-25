@@ -202,6 +202,35 @@ export function StudentDrawer({
         </Box>
       </Paper>
 
+      {/* Today's Decision & Memory */}
+      {(agent?.last_decision || agent?.future_memory) && (
+        <Paper sx={{ p: 1.5, borderRadius: 2, mb: 2, border: '1px solid #e8e5e0', bgcolor: '#fafaf8' }}>
+          <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1.5 }}>今日决策与记忆</Typography>
+          {agent?.last_decision && (
+            <Box sx={{ mb: agent?.future_memory ? 1.5 : 0 }}>
+              <Typography variant="caption" sx={{ color: '#d97757', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                <Box component="span" sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#d97757', display: 'inline-block' }} />
+                决策
+              </Typography>
+              <Paper sx={{ p: 1.5, borderRadius: 2, bgcolor: '#fff', border: '1px solid #f0efec' }}>
+                <Typography variant="body2" sx={{ color: '#1a1a1a', lineHeight: 1.5 }}>{agent.last_decision}</Typography>
+              </Paper>
+            </Box>
+          )}
+          {agent?.future_memory && (
+            <Box>
+              <Typography variant="caption" sx={{ color: '#6b7fd3', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                <Box component="span" sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#6b7fd3', display: 'inline-block' }} />
+                未来记忆
+              </Typography>
+              <Paper sx={{ p: 1.5, borderRadius: 2, bgcolor: '#fff', border: '1px solid #f0efec' }}>
+                <Typography variant="body2" sx={{ color: '#1a1a1a', lineHeight: 1.5, fontStyle: 'italic' }}>{agent.future_memory}</Typography>
+              </Paper>
+            </Box>
+          )}
+        </Paper>
+      )}
+
       <Paper sx={{ p: 1.5, borderRadius: 2, mb: 2, border: '1px solid #e8e5e0' }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>学生状态</Typography>
         <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
