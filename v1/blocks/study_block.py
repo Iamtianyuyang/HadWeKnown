@@ -4,6 +4,8 @@ import random
 from dataclasses import dataclass
 from typing import Any
 
+from v1.teacher.interaction import clamp_soft_state_delta
+
 
 @dataclass
 class StudyBlockParams:
@@ -58,6 +60,14 @@ class StudyBlock:
             if mem_context:
                 mem_section = f"\n{mem_context}\n"
 
+        teacher_section = ""
+        recent_teacher = pool.get("recent_teacher_interactions") or []
+        if recent_teacher:
+            lines = []
+            for event in recent_teacher[-3:]:
+                lines.append(f"- {event.get('teacher_role', '老师')}（{event.get('scope', 'individual')}）: {event.get('message', '')}")
+            teacher_section = "\n最近老师互动：\n" + "\n".join(lines) + "\n"
+
         return (
             f"你是{profile['name']}，{profile.get('background', '')}。\n"
             f"你的目标：{profile.get('goal', '')}\n"
@@ -73,6 +83,7 @@ class StudyBlock:
             f"- 今日计划学习时长：{pool['study_hours']} 小时\n"
             f"{subject_section}\n"
             f"{mem_section}"
+            f"{teacher_section}"
             f"今日情况：{context}\n"
             f"【重要指令】\n"
             f"1. 直接输出你的回答，不要任何思考过程或分析；\n"
@@ -99,7 +110,21 @@ class StudyBlock:
         if not str(decision or "").strip():
             decision = self._fallback_decision(profile, pool, context)
 
+        if "anxiety_level" not in pool:
+            pool["anxiety_level"] = float(profile.get("personality", {}).get("anxiety", 0.5))
+        if "sleep_hours" not in pool:
+            pool["sleep_hours"] = 6.5
+
         pool["day"] = int(pool.get("day", 0)) + 1
+
+        # Apply bounded teacher soft-state effects
+        pending_effect = pool.pop("pending_teacher_effect", None) or {}
+        for field in ["motivation", "confidence", "teacher_trust", "strategy_clarity", "fatigue", "discipline_risk", "support_need"]:
+            if field in pending_effect:
+                current = float(pool.get(field, 0.5))
+                delta = clamp_soft_state_delta(float(pending_effect[field]))
+                pool[field] = max(0.0, min(1.0, current + delta))
+
         mood = float(pool["mood"]) + self._mood_delta(decision)
         mood += (0.55 - mood) * 0.08
         pool["mood"] = max(0.2, min(0.95, mood))

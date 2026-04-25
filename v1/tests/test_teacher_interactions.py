@@ -111,3 +111,47 @@ def test_student_agent_sets_default_soft_state():
     assert agent.custom_data_pool["fatigue"] == 0.35
     assert agent.custom_data_pool["discipline_risk"] == 0.3
     assert agent.custom_data_pool["support_need"] == 0.4
+
+
+def test_build_prompt_includes_teacher_context():
+    from v1.agents.student_agent import StudentAgent
+
+    class FakeLLM:
+        async def acompletion(self, prompt):
+            return "今天我打算先复盘数学错题。"
+
+    agent = StudentAgent(
+        agent_id="agent_001",
+        name="陈明",
+        profile={"personality": {"anxiety": 0.4}, "archetype": "沉默的学霸"},
+        data_pool={"score": 620, "mood": 0.6, "study_hours": 8, "day": 0},
+        llm=FakeLLM(),
+    )
+    agent.custom_data_pool["recent_teacher_interactions"] = [
+        {"teacher_role": "班主任", "message": "先别慌，先整理错题。", "scope": "individual"}
+    ]
+    prompt = agent.study_block.build_prompt("今天月考成绩出来了")
+    assert "最近老师互动" in prompt
+    assert "先别慌，先整理错题" in prompt
+
+
+def test_update_from_decision_applies_bounded_teacher_effect():
+    from v1.agents.student_agent import StudentAgent
+
+    class FakeLLM:
+        async def acompletion(self, prompt):
+            return "今天我打算先复盘数学错题。"
+
+    agent = StudentAgent(
+        agent_id="agent_001",
+        name="陈明",
+        profile={"personality": {"anxiety": 0.4}, "archetype": "沉默的学霸"},
+        data_pool={"score": 620, "mood": 0.6, "study_hours": 8, "day": 0},
+        llm=FakeLLM(),
+    )
+    agent.custom_data_pool["motivation"] = 0.5
+    agent.custom_data_pool["confidence"] = 0.5
+    agent.custom_data_pool["pending_teacher_effect"] = {"motivation": 0.5, "confidence": -0.5}
+    agent.study_block.update_from_decision("今天先复盘数学错题。", "老师刚找我谈话")
+    assert agent.custom_data_pool["motivation"] <= 0.62
+    assert agent.custom_data_pool["confidence"] >= 0.38
