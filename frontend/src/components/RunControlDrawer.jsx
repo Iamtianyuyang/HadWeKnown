@@ -110,13 +110,24 @@ export function RunControlDrawer({
         <Section title="参数">
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
             {[
-              { key: 'start_day', label: '起始天', type: 'number', value: settings?.start_day ?? 0, onChange: (v) => onSettingsChange('start_day', Number(v)) },
-              { key: 'end_day', label: '结束天', type: 'number', value: settings?.end_day ?? 10, onChange: (v) => onSettingsChange('end_day', Number(v)) },
-              { key: 'rewind_day', label: '回溯天', type: 'number', value: settings?.rewind_day ?? 5, onChange: (v) => onSettingsChange('rewind_day', Number(v)) },
-              { key: 'request_interval_seconds', label: '间隔(秒)', type: 'number', value: settings?.request_interval_seconds ?? 0, onChange: (v) => onSettingsChange('request_interval_seconds', Number(v)) },
-              { key: 'rng_seed', label: '随机种子', type: 'number', value: settings?.rng_seed ?? '', onChange: (v) => onSettingsChange('rng_seed', v === '' ? '' : Number(v)) },
+              { key: 'start_day', label: '起始天', value: settings?.start_day ?? 0 },
+              { key: 'end_day', label: '结束天', value: settings?.end_day ?? 10 },
+              { key: 'rewind_day', label: '回溯天', value: settings?.rewind_day ?? 5 },
+              { key: 'request_interval_seconds', label: '间隔(秒)', value: settings?.request_interval_seconds ?? 0 },
+              { key: 'rng_seed', label: '随机种子', value: settings?.rng_seed ?? '' },
             ].map((f) => (
-              <TextField key={f.key} size="small" label={f.label} type={f.type} value={f.value} onChange={(e) => f.onChange(e.target.value)}
+              <TextField key={f.key} size="small" label={f.label} type="text" inputMode="numeric"
+                value={f.value}
+                onChange={(e) => {
+                  const raw = e.target.value
+                  if (f.key === 'rng_seed') {
+                    onSettingsChange('rng_seed', raw === '' ? '' : Number(raw))
+                  } else {
+                    if (raw === '' || raw === '-' || raw === '.') return
+                    const num = Number(raw)
+                    if (!isNaN(num)) onSettingsChange(f.key, num)
+                  }
+                }}
                 sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2, bgcolor: t.surface }, '& .MuiInputLabel-root': { color: t.textMuted } }} />
             ))}
           </Box>
