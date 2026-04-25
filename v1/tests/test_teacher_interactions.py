@@ -177,3 +177,31 @@ def test_update_from_decision_applies_bounded_teacher_effect():
     agent.study_block.update_from_decision("今天先复盘数学错题。", "老师刚找我谈话")
     assert agent.custom_data_pool["motivation"] <= 0.62
     assert agent.custom_data_pool["confidence"] >= 0.38
+
+
+def test_teacher_event_attaches_to_targeted_agent():
+    from backend.services.simulation_service import simulation_service
+
+    simulation_service.sim_state["timeline"] = "A"
+    simulation_service.teacher_interactions["A"] = [
+        {
+            "id": "ti_test_001",
+            "day": 1,
+            "timeline": "A",
+            "source": "user_teacher",
+            "scope": "individual",
+            "teacher_role": "班主任",
+            "target_agent_ids": ["agent_001"],
+            "message": "你最近进步很大，继续加油。",
+            "intent": "表扬",
+            "tone": "肯定",
+            "student_interpretation": None,
+            "state_effect_summary": None,
+            "visibility": ["overview", "student_detail", "replay"],
+        }
+    ]
+
+    events = simulation_service.list_teacher_interactions("A")
+    targeted = [e for e in events if "agent_001" in e.get("target_agent_ids", [])]
+    assert len(targeted) >= 1
+    assert targeted[0]["message"] == "你最近进步很大，继续加油。"

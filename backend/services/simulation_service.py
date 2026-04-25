@@ -338,6 +338,15 @@ class SimulationService:
         self.teacher_interactions[key].append(event)
         return event
 
+    def _recent_teacher_events_for_agent(self, agent_id: str, timeline: str, limit: int = 5) -> list[dict[str, Any]]:
+        events: list[dict[str, Any]] = []
+        for event in reversed(self.teacher_interactions.get(timeline, [])):
+            if agent_id in event.get("target_agent_ids", []) or event.get("scope") == "class":
+                events.append(event)
+                if len(events) >= limit:
+                    break
+        return list(reversed(events))
+
     def _build_static_agent_state_rows(self) -> list[dict[str, Any]]:
         cfg = _load_simulation_config(self.config_dir)
         max_scores = ((cfg.get("subjects", {}) or {}).get("max_scores", {}) or {})
@@ -393,6 +402,17 @@ class SimulationService:
             subject_scores = agent.subject_manager.to_dict()
             weak_subjects = agent.subject_manager.get_weak_subjects()
 
+        timeline = self.sim_state.get("timeline", "A")
+        recent_teacher = self._recent_teacher_events_for_agent(agent.id, timeline)
+        if recent_teacher:
+            agent.custom_data_pool["recent_teacher_interactions"] = recent_teacher
+            for ti in recent_teacher:
+                if ti.get("scope") == "class" or agent.id in ti.get("target_agent_ids", []):
+                    agent.custom_data_pool["pending_teacher_effect"] = {
+                        "motivation": 0.08,
+                        "confidence": 0.06,
+                    }
+
         return AgentState(
             id=agent.id,
             name=agent.name,
@@ -413,6 +433,7 @@ class SimulationService:
             day=day,
             last_decision=decision or (row or {}).get("decision") or "本日决策生成中",
             future_memory=(row or {}).get("future_memory", data.get("future_memory")),
+            recent_teacher_interactions=recent_teacher,
         )
 
     async def _simulate_agent_day(
@@ -557,6 +578,17 @@ class SimulationService:
             cheating_result = row.get('cheating_result')
             emotional_valence = row.get('emotional_valence')
 
+        timeline = self.sim_state.get("timeline", "A")
+        row["recent_teacher_interactions"] = self._recent_teacher_events_for_agent(agent.id, timeline)
+        if row.get("recent_teacher_interactions"):
+            agent.custom_data_pool["recent_teacher_interactions"] = row["recent_teacher_interactions"]
+            for ti in row["recent_teacher_interactions"]:
+                if ti.get("scope") == "class" or agent.id in ti.get("target_agent_ids", []):
+                    agent.custom_data_pool["pending_teacher_effect"] = {
+                        "motivation": 0.08,
+                        "confidence": 0.06,
+                    }
+
         state = AgentState(
             id=agent.id,
             name=agent.name,
@@ -585,6 +617,7 @@ class SimulationService:
             fatigue=float(agent.custom_data_pool.get("fatigue", 0.35)),
             discipline_risk=float(agent.custom_data_pool.get("discipline_risk", 0.3)),
             support_need=float(agent.custom_data_pool.get("support_need", 0.4)),
+            recent_teacher_interactions=row.get("recent_teacher_interactions"),
         )
         return agent, row, state
 

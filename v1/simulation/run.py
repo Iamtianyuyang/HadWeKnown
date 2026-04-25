@@ -21,6 +21,7 @@ from v1.memory.inject import generate_regret, inject_future_memory
 from v1.memory.snapshot import load_snapshot, save_snapshot
 from v1.simulation.environment import HighSchoolEnvironment
 from v1.simulation.llm import OpenAICompatConfig, OpenAICompatibleLLM, RuleBasedLLM
+from v1.teacher.interaction import build_teacher_interaction
 
 _ENV_VAR_PATTERN = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 
@@ -246,6 +247,7 @@ async def _run_timeline(
     rng = random.Random(rng_seed)
 
     daily: list[dict[str, Any]] = []
+    teacher_events: list[dict[str, Any]] = []
     rewind_snapshot_path: str | None = None
     previous_daily_score: dict[str, float] = {
         a.id: float(a.custom_data_pool.get("score", 0.0)) for a in agents
@@ -446,6 +448,21 @@ async def _run_timeline(
                 )
                 previous_daily_score[r["agent_id"]] = float(r["daily_score"])
 
+        # Auto teacher event for low mood / low confidence
+        avg_mood = round(sum(float(r["mood"]) for r in day_rows) / max(len(day_rows), 1), 3)
+        if day > 0 and avg_mood < 0.42:
+            teacher_events.append(build_teacher_interaction(
+                day=day,
+                timeline=timeline_name,
+                source="llm_teacher",
+                scope="class",
+                teacher_role="班主任",
+                target_agent_ids=[],
+                message="别急着自乱阵脚，先把今天的错题整理出来。",
+                intent="安抚",
+                tone="坚定",
+            ))
+
         env.advance()
 
     final = []
@@ -485,6 +502,7 @@ async def _run_timeline(
         "steps": end_day - start_day + 1,
         "daily": daily,
         "final": final,
+        "teacher_events": teacher_events,
     }
     if rewind_snapshot_path is not None:
         payload["rewind_snapshot"] = rewind_snapshot_path
