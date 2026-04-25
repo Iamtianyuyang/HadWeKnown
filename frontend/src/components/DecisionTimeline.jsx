@@ -79,7 +79,6 @@ export function DecisionTimeline({ timeline }) {
                 cursor: 'pointer',
                 transition: 'transform 0.15s',
                 '&:hover': { transform: 'translateX(-50%) scale(1.4)' },
-                zIndex: hoverDay === d.day ? 2 : 1,
               }}
             />
           ))}
@@ -111,30 +110,42 @@ export function DecisionTimeline({ timeline }) {
                 cursor: 'pointer',
                 transition: 'transform 0.15s',
                 '&:hover': { transform: 'translateX(-50%) scale(1.4)' },
-                zIndex: hoverDay === d.day ? 2 : 1,
               }}
             />
           ))}
         </Box>
       </Box>
 
-      {hoverData && (
-        <Paper
-          onMouseEnter={() => handleEnter(hoverData.day)}
-          onMouseLeave={handleLeave}
-          sx={{ p: 1.5, borderRadius: 2, bgcolor: '#fffbee', border: '1px solid #ffc107' }}
-        >
-          <Typography variant="caption" sx={{ fontWeight: 700 }}>第 {hoverData.day} 天</Typography>
-          <Box sx={{ mt: 0.5 }}>
-            <Typography variant="caption" sx={{ color: '#6b7fd3' }}>A: </Typography>
-            <Typography variant="body2" sx={{ display: 'inline' }}>{hoverData.aDecision || '（无）'}</Typography>
-          </Box>
+      <Paper
+        onMouseEnter={() => hoverData && handleEnter(hoverData.day)}
+        onMouseLeave={handleLeave}
+        sx={{
+          p: 1.5,
+          borderRadius: 2,
+          bgcolor: '#fffbee',
+          border: hoverData ? '1px solid #ffc107' : '1px solid transparent',
+          transition: 'opacity 0.12s',
+          opacity: hoverData ? 1 : 0,
+          pointerEvents: hoverData ? 'auto' : 'none',
+          minHeight: 68,
+        }}
+      >
+        {hoverData ? (
           <Box>
-            <Typography variant="caption" sx={{ color: '#d97757' }}>B: </Typography>
-            <Typography variant="body2" sx={{ display: 'inline' }}>{hoverData.bDecision || '（无）'}</Typography>
+            <Typography variant="caption" sx={{ fontWeight: 700 }}>第 {hoverData.day} 天</Typography>
+            <Box sx={{ mt: 0.5 }}>
+              <Typography variant="caption" sx={{ color: '#6b7fd3' }}>A: </Typography>
+              <Typography variant="body2" sx={{ display: 'inline' }}>{hoverData.aDecision || '（无）'}</Typography>
+            </Box>
+            <Box>
+              <Typography variant="caption" sx={{ color: '#d97757' }}>B: </Typography>
+              <Typography variant="body2" sx={{ display: 'inline' }}>{hoverData.bDecision || '（无）'}</Typography>
+            </Box>
           </Box>
-        </Paper>
-      )}
+        ) : (
+          <Box sx={{ height: 0, overflow: 'hidden' }} />
+        )}
+      </Paper>
 
       <Box sx={{ mt: 2, display: 'flex', gap: 2, flexWrap: 'wrap' }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
