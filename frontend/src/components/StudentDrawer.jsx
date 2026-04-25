@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import {
   Box,
+  Button,
   Chip,
   Drawer,
   IconButton,
@@ -21,6 +22,7 @@ import { agentsApi } from '../api/client'
 import { useMode } from '../hooks/useMode'
 import { formatMood, formatScore, getTierColor, getTierLabel, roundToHalf } from '../utils/format'
 import { band, stressLabel } from '../utils/studentState'
+import { ComparisonDialog } from './ComparisonDialog'
 import { TeacherEventFeed } from './TeacherEventFeed'
 import { SubjectRadarChart } from './SubjectRadarChart'
 
@@ -30,11 +32,14 @@ export function StudentDrawer({
   onClose,
   onPrev,
   onNext,
+  dayData,
 }) {
   const { isProfessional } = useMode()
   const theme = useTheme()
   const isMobile = useMediaQuery(theme.breakpoints.down('md'))
-  const [historyRows, setHistoryRows] = useState([])
+  const [historyA, setHistoryA] = useState([])
+  const [historyB, setHistoryB] = useState([])
+  const [dialogOpen, setDialogOpen] = useState(false)
   const [showScoreTrend, setShowScoreTrend] = useState(true)
   const [showMoodTrend, setShowMoodTrend] = useState(false)
   const [showAnxietyTrend, setShowAnxietyTrend] = useState(false)
@@ -42,14 +47,57 @@ export function StudentDrawer({
 
   useEffect(() => {
     if (!open || !agent?.id) {
-      setHistoryRows([])
+      setHistoryA([])
+      setHistoryB([])
       return
     }
-    agentsApi
-      .history(agent.id, { timeline: 'current', metrics: 'score,mood,anxiety_level,day', limit: 30 })
-      .then((r) => setHistoryRows(Array.isArray(r.data) ? r.data : []))
-      .catch(() => setHistoryRows([]))
+    const metrics = 'score,mood,anxiety_level,subject_scores,day'
+    agentsApi.history(agent.id, { timeline: 'A', metrics, limit: 30 }).then((r) =>
+      setHistoryA(Array.isArray(r.data) ? r.data : [])
+    ).catch(() => setHistoryA([]))
+    agentsApi.history(agent.id, { timeline: 'B', metrics, limit: 30 }).then((r) =>
+      setHistoryB(Array.isArray(r.data) ? r.data : [])
+    ).catch(() => setHistoryB([]))
   }, [open, agent?.id])
+
+  // Live sync: refresh the active timeline side when dayData changes
+  useEffect(() => {
+    if (!open || !agent?.id || !dayData?.timeline) return
+    const tl = String(dayData.timeline).toUpperCase()
+    if (tl !== 'A' && tl !== 'B') return
+    const metrics = 'score,mood,anxiety_level,subject_scores,day'
+    agentsApi.history(agent.id, { timeline: tl, metrics, limit: 30 }).then((r) => {
+      const data = Array.isArray(r.data) ? r.data : []
+      if (tl === 'A') setHistoryA(data)
+      else setHistoryB(data)
+    }).catch(() => {})
+  }, [open, agent?.id, dayData?.day, dayData?.timeline])
+
+  const lastA = historyA.length > 0 ? historyA[historyA.length - 1] : null
+  const lastB = historyB.length > 0 ? historyB[historyB.length - 1] : null
+  const delta = lastA && lastB ? (lastB.score || 0) - (lastA.score || 0) : null
+
+  const renderSubjectScores = (scores) => {
+    if (!scores) return null
+    return Object.entries(scores).slice(0, 6).map(([sub, val]) => (
+      <Typography key={sub} variant="caption" sx={{ fontSize: 10, color: '#6b645c' }}>
+        {sub}: <strong>{formatScore(typeof val === 'object' ? val.score : val)}</strong>
+      </Typography>
+    ))
+  }
+
+  const dualTrendData = useMemo(() => {
+    const maxLen = Math.max(historyA.length, historyB.length)
+    return Array.from({ length: maxLen }, (_, i) => ({
+      day: i + 1,
+      scoreA: roundToHalf(Number(historyA[i]?.score || 0)),
+      moodA: Number(historyA[i]?.mood || 0),
+      anxietyA: Number(historyA[i]?.anxiety_level || 0),
+      scoreB: roundToHalf(Number(historyB[i]?.score || 0)),
+      moodB: Number(historyB[i]?.mood || 0),
+      anxietyB: Number(historyB[i]?.anxiety_level || 0),
+    }))
+  }, [historyA, historyB])
 
   const tier = getTierLabel(agent?.score || 0)
   const tierColor = getTierColor(tier)
@@ -63,17 +111,9 @@ export function StudentDrawer({
     },
     { label: '焦虑', value: formatMood(agent?.anxiety_level || 0) },
     { label: '睡眠', value: `${agent?.sleep_hours?.toFixed(1) || '--'}h` },
+    { label: '学习时长', value: `${agent?.study_hours?.toFixed(1) || '--'}h` },
+    { label: '考试成绩', value: agent?.exam_score != null ? formatScore(agent.exam_score) : '无' },
   ]
-
-  const trendData = useMemo(() => {
-    if (!historyRows.length) return []
-    return historyRows.map((row, idx) => ({
-      idx: row.day ?? idx + 1,
-      score: roundToHalf(Number(row.score || 0)),
-      mood: Number(row.mood || 0),
-      anxiety: Number(row.anxiety_level || 0),
-    }))
-  }, [historyRows])
 
   const content = (
     <Box sx={{ width: isMobile ? '100%' : 440, p: 3, height: '100%', overflowY: 'auto' }}>
@@ -121,7 +161,7 @@ export function StudentDrawer({
         }}
       />
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5, mb: 2 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 1.5, mb: 2 }}>
         {metrics.map((m) => (
           <Paper key={m.label} sx={{ p: 1.5, borderRadius: 2, bgcolor: '#fafaf8', textAlign: 'center' }}>
             <Typography variant="caption" sx={{ color: '#6b645c' }}>{m.label}</Typography>
@@ -129,6 +169,40 @@ export function StudentDrawer({
           </Paper>
         ))}
       </Box>
+
+      {/* A/B Final Comparison */}
+      <Paper sx={{ p: 1.5, borderRadius: 2, mb: 2, border: '1px solid #e8e5e0' }}>
+        <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>A/B 最终对比</Typography>
+        <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+          <Box sx={{ p: 1.5, borderRadius: 2, borderLeft: '3px solid #6b7fd3', bgcolor: '#fafaf8' }}>
+            <Typography variant="caption" sx={{ fontWeight: 600, color: '#6b7fd3' }}>Timeline A</Typography>
+            <Typography variant="body2" sx={{ mt: 0.5 }}>总分: <strong>{formatScore(lastA?.score || 0)}</strong></Typography>
+            <Typography variant="caption" sx={{ color: '#6b645c' }}>
+              情绪 {formatMood(lastA?.mood || 0)} | 焦虑 {formatMood(lastA?.anxiety_level || 0)}
+            </Typography>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 0.5, mt: 0.5 }}>
+              {renderSubjectScores(lastA?.subject_scores)}
+            </Box>
+          </Box>
+          <Box sx={{ p: 1.5, borderRadius: 2, borderLeft: '3px solid #d97757', bgcolor: '#fafaf8' }}>
+            <Typography variant="caption" sx={{ fontWeight: 600, color: '#d97757' }}>Timeline B</Typography>
+            <Typography variant="body2" sx={{ mt: 0.5 }}>
+              总分: <strong>{formatScore(lastB?.score || 0)}</strong>
+              {delta != null && (
+                <Typography component="span" variant="caption" sx={{ color: delta >= 0 ? '#5b8a72' : '#c9554d', fontWeight: 600, ml: 0.5 }}>
+                  {delta >= 0 ? '+' : ''}{formatScore(delta)}
+                </Typography>
+              )}
+            </Typography>
+            <Typography variant="caption" sx={{ color: '#6b645c' }}>
+              情绪 {formatMood(lastB?.mood || 0)} | 焦虑 {formatMood(lastB?.anxiety_level || 0)}
+            </Typography>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 0.5, mt: 0.5 }}>
+              {renderSubjectScores(lastB?.subject_scores)}
+            </Box>
+          </Box>
+        </Box>
+      </Paper>
 
       <Paper sx={{ p: 1.5, borderRadius: 2, mb: 2, border: '1px solid #e8e5e0' }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>学生状态</Typography>
@@ -156,11 +230,12 @@ export function StudentDrawer({
           <Typography variant="subtitle2" sx={{ mb: 1 }}>成绩变化</Typography>
           <Box sx={{ width: '100%', height: 160 }}>
             <ResponsiveContainer>
-              <LineChart data={trendData}>
-                <XAxis dataKey="idx" tick={{ fontSize: 11 }} />
+              <LineChart data={dualTrendData}>
+                <XAxis dataKey="day" tick={{ fontSize: 11 }} />
                 <YAxis tick={{ fontSize: 11 }} />
                 <Tooltip />
-                <Line type="monotone" dataKey="score" stroke="#d97757" dot={false} strokeWidth={2} />
+                <Line type="monotone" dataKey="scoreA" stroke="#6b7fd3" dot={false} strokeWidth={2} name="A" />
+                <Line type="monotone" dataKey="scoreB" stroke="#d97757" dot={false} strokeWidth={2} name="B" />
               </LineChart>
             </ResponsiveContainer>
           </Box>
@@ -172,11 +247,12 @@ export function StudentDrawer({
           <Typography variant="subtitle2" sx={{ mb: 1 }}>情绪变化</Typography>
           <Box sx={{ width: '100%', height: 160 }}>
             <ResponsiveContainer>
-              <LineChart data={trendData}>
-                <XAxis dataKey="idx" tick={{ fontSize: 11 }} />
+              <LineChart data={dualTrendData}>
+                <XAxis dataKey="day" tick={{ fontSize: 11 }} />
                 <YAxis domain={[0, 1]} tick={{ fontSize: 11 }} />
                 <Tooltip />
-                <Line type="monotone" dataKey="mood" stroke="#5b8a72" dot={false} strokeWidth={2} />
+                <Line type="monotone" dataKey="moodA" stroke="#6b7fd3" dot={false} strokeWidth={2} name="A" />
+                <Line type="monotone" dataKey="moodB" stroke="#d97757" dot={false} strokeWidth={2} name="B" />
               </LineChart>
             </ResponsiveContainer>
           </Box>
@@ -188,11 +264,12 @@ export function StudentDrawer({
           <Typography variant="subtitle2" sx={{ mb: 1 }}>焦虑变化</Typography>
           <Box sx={{ width: '100%', height: 160 }}>
             <ResponsiveContainer>
-              <LineChart data={trendData}>
-                <XAxis dataKey="idx" tick={{ fontSize: 11 }} />
+              <LineChart data={dualTrendData}>
+                <XAxis dataKey="day" tick={{ fontSize: 11 }} />
                 <YAxis domain={[0, 1]} tick={{ fontSize: 11 }} />
                 <Tooltip />
-                <Line type="monotone" dataKey="anxiety" stroke="#6b7fd3" dot={false} strokeWidth={2} />
+                <Line type="monotone" dataKey="anxietyA" stroke="#6b7fd3" dot={false} strokeWidth={2} name="A" />
+                <Line type="monotone" dataKey="anxietyB" stroke="#d97757" dot={false} strokeWidth={2} name="B" />
               </LineChart>
             </ResponsiveContainer>
           </Box>
@@ -234,16 +311,23 @@ export function StudentDrawer({
         </Box>
       )}
 
-      {(isProfessional || agent?.last_decision || agent?.future_memory) && (
-        <Box>
-          <Typography variant="body2" sx={{ color: '#1a1a1a', mb: 1 }}>
-            <strong>决策:</strong> {agent?.last_decision || '无记录'}
-          </Typography>
-          <Typography variant="body2" sx={{ color: '#1a1a1a' }}>
-            <strong>未来记忆:</strong> {agent?.future_memory || '无记录'}
-          </Typography>
-        </Box>
-      )}
+      {/* View Full Comparison Button */}
+      <Box sx={{ textAlign: 'center', mt: 2, mb: 1 }}>
+        <Button
+          variant="contained"
+          onClick={() => setDialogOpen(true)}
+          sx={{ bgcolor: '#d97757', '&:hover': { bgcolor: '#c96a4a' }, borderRadius: 2, px: 3 }}
+        >
+          查看完整对比 →
+        </Button>
+      </Box>
+
+      <ComparisonDialog
+        open={dialogOpen}
+        agentId={agent?.id}
+        agentName={agent?.name}
+        onClose={() => setDialogOpen(false)}
+      />
     </Box>
   )
 
