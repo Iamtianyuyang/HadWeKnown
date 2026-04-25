@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogTitle, IconButton, Tab, Tabs, Typography }
 
 import CloseIcon from '@mui/icons-material/Close'
 
-import { agentsApi, resultsApi } from '../api/client'
+import { agentsApi } from '../api/client'
 import { DecisionComparisonView } from './DecisionComparisonView'
 import { DecisionEffectChart } from './DecisionEffectChart'
 import { DecisionTimeline } from './DecisionTimeline'
@@ -18,25 +18,16 @@ export function ComparisonDialog({ open, agentId, agentName, onClose }) {
   const fetchTimeline = useCallback(() => {
     if (!agentId) return
     const metrics = 'score,mood,anxiety_level,subject_scores,decision,future_memory,day'
-    resultsApi.getAgentTimeline(agentId).then((r) => {
-      const data = r.data
-      const hasData = data?.timeline_a?.length > 0 || data?.timeline_b?.length > 0
-      if (hasData) {
-        setTimeline(data)
-        setLoaded(true)
-      } else {
-        Promise.all([
-          agentsApi.history(agentId, { timeline: 'A', metrics, limit: 100 }),
-          agentsApi.history(agentId, { timeline: 'B', metrics, limit: 100 }),
-        ]).then(([aRes, bRes]) => {
-          const a = Array.isArray(aRes.data) ? aRes.data : []
-          const b = Array.isArray(bRes.data) ? bRes.data : []
-          if (a.length > 0 || b.length > 0) {
-            setTimeline({ timeline_a: a, timeline_b: b })
-          }
-          setLoaded(true)
-        }).catch(() => setLoaded(true))
+    Promise.all([
+      agentsApi.history(agentId, { timeline: 'A', metrics, limit: 100 }),
+      agentsApi.history(agentId, { timeline: 'B', metrics, limit: 100 }),
+    ]).then(([aRes, bRes]) => {
+      const a = Array.isArray(aRes.data) ? aRes.data : []
+      const b = Array.isArray(bRes.data) ? bRes.data : []
+      if (a.length > 0 || b.length > 0) {
+        setTimeline({ timeline_a: a, timeline_b: b })
       }
+      setLoaded(true)
     }).catch(() => setLoaded(true))
   }, [agentId])
 
