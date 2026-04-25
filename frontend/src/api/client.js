@@ -21,6 +21,7 @@ export const simulationApi = {
   saveConfig: (payload) => api.post('/simulation/config', payload),
   setSpeed: (speed) => api.post('/simulation/speed', { speed }),
   getSessions: () => api.get('/simulation/sessions'),
+  deleteSession: (sessionId) => api.delete(`/simulation/sessions/${sessionId}`),
   getSessionReplayDays: (sessionId, timeline) => api.get(`/simulation/sessions/${sessionId}/replay/${timeline}/days`),
   getSessionReplayDay: (sessionId, timeline, day) => api.get(`/simulation/sessions/${sessionId}/replay/${timeline}/day/${day}`),
   getTeacherInteractions: (params) => api.get('/simulation/teacher-interactions', { params }),
@@ -32,6 +33,7 @@ export const resultsApi = {
   getSankey: () => api.get('/results/compare/sankey'),
   getReplayDays: (timeline) => api.get(`/results/replay/${timeline}/days`),
   getReplayDay: (timeline, day) => api.get(`/results/replay/${timeline}/day/${day}`),
+  getAgentTimeline: (agentId) => api.get(`/results/agents/${agentId}/timeline`),
 }
 
 export const agentsApi = {
