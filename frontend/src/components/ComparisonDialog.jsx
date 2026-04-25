@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { Dialog, DialogContent, DialogTitle, IconButton, Tab, Tabs, Typography } from '@mui/material'
 
@@ -13,20 +13,18 @@ import { FinalStateComparison } from './FinalStateComparison'
 export function ComparisonDialog({ open, agentId, agentName, onClose }) {
   const [tab, setTab] = useState(0)
   const [timeline, setTimeline] = useState(null)
+  const [loaded, setLoaded] = useState(false)
 
-  useEffect(() => {
-    if (!open || !agentId) {
-      setTimeline(null)
-      return
-    }
+  const fetchTimeline = useCallback(() => {
+    if (!agentId) return
     const metrics = 'score,mood,anxiety_level,subject_scores,decision,future_memory,day'
     resultsApi.getAgentTimeline(agentId).then((r) => {
       const data = r.data
       const hasData = data?.timeline_a?.length > 0 || data?.timeline_b?.length > 0
       if (hasData) {
         setTimeline(data)
+        setLoaded(true)
       } else {
-        // Fallback: read from in-memory store (during live simulation)
         Promise.all([
           agentsApi.history(agentId, { timeline: 'A', metrics, limit: 100 }),
           agentsApi.history(agentId, { timeline: 'B', metrics, limit: 100 }),
@@ -35,27 +33,23 @@ export function ComparisonDialog({ open, agentId, agentName, onClose }) {
           const b = Array.isArray(bRes.data) ? bRes.data : []
           if (a.length > 0 || b.length > 0) {
             setTimeline({ timeline_a: a, timeline_b: b })
-          } else {
-            setTimeline(undefined)
           }
-        }).catch(() => setTimeline(undefined))
+          setLoaded(true)
+        }).catch(() => setLoaded(true))
       }
-    }).catch(() => {
-      // Fallback on error too
-      Promise.all([
-        agentsApi.history(agentId, { timeline: 'A', metrics, limit: 100 }),
-        agentsApi.history(agentId, { timeline: 'B', metrics, limit: 100 }),
-      ]).then(([aRes, bRes]) => {
-        const a = Array.isArray(aRes.data) ? aRes.data : []
-        const b = Array.isArray(bRes.data) ? bRes.data : []
-        if (a.length > 0 || b.length > 0) {
-          setTimeline({ timeline_a: a, timeline_b: b })
-        } else {
-          setTimeline(undefined)
-        }
-      }).catch(() => setTimeline(undefined))
-    })
-  }, [open, agentId])
+    }).catch(() => setLoaded(true))
+  }, [agentId])
+
+  useEffect(() => {
+    if (!open || !agentId) {
+      setTimeline(null)
+      setLoaded(false)
+      return
+    }
+    fetchTimeline()
+    const timer = setInterval(fetchTimeline, 4000)
+    return () => clearInterval(timer)
+  }, [open, agentId, fetchTimeline])
 
   const tabs = [
     { label: '最终状态', component: FinalStateComparison },
@@ -82,7 +76,7 @@ export function ComparisonDialog({ open, agentId, agentName, onClose }) {
           <ActiveTab timeline={timeline} />
         ) : (
           <Typography variant="body2" sx={{ color: '#6b645c', textAlign: 'center', py: 4 }}>
-            {timeline === null ? '加载中...' : '无法加载对比数据'}
+            {loaded ? '暂无对比数据' : '加载中...'}
           </Typography>
         )}
       </DialogContent>
