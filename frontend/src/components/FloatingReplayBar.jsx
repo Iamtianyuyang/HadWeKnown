@@ -47,7 +47,7 @@ export function FloatingReplayBar({
         display: 'flex',
         alignItems: 'center',
         gap: 2,
-        zIndex: 1300,
+        zIndex: 1100,
         borderTop: '1px solid #333',
       }}
     >

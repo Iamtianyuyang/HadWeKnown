@@ -114,7 +114,7 @@ export function StudentDrawer({
   ]
 
   const content = (
-    <Box sx={{ width: isMobile ? '100%' : 440, p: 3, height: '100%', overflowY: 'auto' }}>
+    <Box sx={{ width: isMobile ? '100%' : 440, p: 3, height: '100%', overflowY: 'auto', pb: 10 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
           <Box
