@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { Box, MenuItem, Paper, Select, Typography } from '@mui/material'
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -31,6 +31,12 @@ export function DecisionEffectChart({ timeline }) {
       scoreB: roundToHalf(Number(bSlice[i]?.score || 0)),
     }))
   }, [timelineA, timelineB, selectedDay, windowSize])
+
+  useEffect(() => {
+    if (decisionDays.length > 0 && !decisionDays.includes(selectedDay)) {
+      setSelectedDay(decisionDays[0])
+    }
+  }, [decisionDays])
 
   const aStart = chartData.length > 0 ? chartData[0].scoreA : 0
   const bStart = chartData.length > 0 ? chartData[0].scoreB : 0
