@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Box } from '@mui/material'
 
@@ -56,6 +56,19 @@ export function App() {
     }, 3000)
     return () => clearInterval(timer)
   }, [page])
+
+  // Auto-save when simulation completes
+  const didAutoSaveRef = useRef(false)
+  useEffect(() => {
+    if (status?.status === 'done' && !didAutoSaveRef.current) {
+      didAutoSaveRef.current = true
+      simulationApi.saveCurrentSession(`auto_${new Date().toISOString().slice(0, 16).replace('T', '_')}`)
+        .then(() => console.log('auto-saved')).catch(() => {})
+    }
+    if (status?.status !== 'done') {
+      didAutoSaveRef.current = false
+    }
+  }, [status?.status])
 
   useEffect(() => {
     if (wsStatus) setStatus(wsStatus)
@@ -123,6 +136,9 @@ export function App() {
         onSnapshot={runSnapshot}
         speed={speed}
         onSpeedChange={changeSpeed}
+        onSave={() => simulationApi.saveCurrentSession(`manual_${new Date().toISOString().slice(0, 16).replace('T', '_')}`)}
+        llmStatus={status?.llm || {}}
+        onOpenLogs={() => {}}
       />
       <Box sx={{ pb: 8 }}>
         {currentView}
