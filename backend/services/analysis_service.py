@@ -62,6 +62,7 @@ class AnalysisService:
                     "had_future_memory": row.get("had_future_memory"),
                     "entertainment_activity": row.get("entertainment_activity"),
                     "exam_label": row.get("exam_label"),
+                    "subject_scores": row.get("subject_scores"),
                 }
                 for row in payload.get("daily", [])
                 if row.get("agent_id") == agent_id
