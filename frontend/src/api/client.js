@@ -20,6 +20,11 @@ export const simulationApi = {
   snapshot: (tag) => api.post('/simulation/snapshot', null, { params: { tag } }),
   saveConfig: (payload) => api.post('/simulation/config', payload),
   setSpeed: (speed) => api.post('/simulation/speed', { speed }),
+  getSessions: () => api.get('/simulation/sessions'),
+  getSessionReplayDays: (sessionId, timeline) => api.get(`/simulation/sessions/${sessionId}/replay/${timeline}/days`),
+  getSessionReplayDay: (sessionId, timeline, day) => api.get(`/simulation/sessions/${sessionId}/replay/${timeline}/day/${day}`),
+  getTeacherInteractions: (params) => api.get('/simulation/teacher-interactions', { params }),
+  createTeacherInteraction: (payload) => api.post('/simulation/teacher-interactions', payload),
 }
 
 export const resultsApi = {

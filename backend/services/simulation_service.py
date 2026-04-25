@@ -68,6 +68,7 @@ class SimulationService:
         self.llm_batch_size: int = 4
         self.replay_days: dict[str, list[int]] = {"A": [], "B": []}
         self.day_events_index: dict[str, list[dict[str, Any]]] = {"A": [], "B": []}
+        self.teacher_interactions: dict[str, list[dict[str, Any]]] = {"A": [], "B": []}
         self.logs: list[dict[str, Any]] = []
         self.log_seq: int = 0
         self.llm_calls_total: int = 0
@@ -313,6 +314,29 @@ class SimulationService:
 
     def list_events(self) -> list[dict[str, Any]]:
         return [event for timeline_events in self.day_events_index.values() for event in timeline_events]
+
+    def list_teacher_interactions(self, timeline: str | None = None) -> list[dict[str, Any]]:
+        key = str(timeline or self.sim_state.get("timeline", "A")).upper()
+        if key not in self.teacher_interactions:
+            return []
+        return list(self.teacher_interactions[key])
+
+    def create_teacher_interaction(self, payload: dict[str, Any]) -> dict[str, Any]:
+        from v1.teacher.interaction import build_teacher_interaction
+        key = str(self.sim_state.get("timeline", "A")).upper()
+        event = build_teacher_interaction(
+            day=int(self.sim_state.get("current_day", 0)),
+            timeline=key,
+            source="user_teacher",
+            scope=payload["scope"],
+            teacher_role=payload["teacher_role"],
+            target_agent_ids=payload.get("target_agent_ids", []),
+            message=payload["message"],
+        )
+        if key not in self.teacher_interactions:
+            self.teacher_interactions[key] = []
+        self.teacher_interactions[key].append(event)
+        return event
 
     def _build_static_agent_state_rows(self) -> list[dict[str, Any]]:
         cfg = _load_simulation_config(self.config_dir)
@@ -1868,6 +1892,7 @@ class SimulationService:
         self.latest_day_update = None
         self.in_progress_day_update = None
         self.day_events_index = {"A": [], "B": []}
+        self.teacher_interactions = {"A": [], "B": []}
         self.logs = []
         self.log_seq = 0
         self.llm_calls_total = 0

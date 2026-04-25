@@ -135,6 +135,28 @@ def test_build_prompt_includes_teacher_context():
     assert "先别慌，先整理错题" in prompt
 
 
+def test_list_teacher_interactions_returns_events():
+    from backend.services.simulation_service import simulation_service
+    simulation_service.teacher_interactions["A"] = [
+        {"id": "ti_001", "day": 0, "timeline": "A", "source": "user_teacher", "scope": "class", "teacher_role": "班主任", "target_agent_ids": [], "message": "大家加油。", "intent": None, "tone": None, "student_interpretation": None, "state_effect_summary": None, "visibility": []}
+    ]
+    result = simulation_service.list_teacher_interactions("A")
+    assert len(result) == 1
+    assert result[0]["id"] == "ti_001"
+
+
+def test_create_teacher_interaction_stores_event():
+    from backend.services.simulation_service import simulation_service
+    event = simulation_service.create_teacher_interaction({
+        "scope": "individual",
+        "teacher_role": "班主任",
+        "target_agent_ids": ["agent_001"],
+        "message": "先别慌，按计划来。",
+    })
+    assert event["source"] == "user_teacher"
+    assert event["scope"] == "individual"
+
+
 def test_update_from_decision_applies_bounded_teacher_effect():
     from v1.agents.student_agent import StudentAgent
 

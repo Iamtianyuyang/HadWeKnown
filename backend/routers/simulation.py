@@ -192,3 +192,13 @@ async def get_session_replay_day(session_id: str, timeline: str, day: int):
     if payload is None:
         raise HTTPException(status_code=404, detail=f"replay day not found: session={session_id}, timeline={key}, day={day}")
     return payload
+
+
+@router.get("/teacher-interactions")
+async def get_teacher_interactions(timeline: Optional[str] = None):
+    return {"events": simulation_service.list_teacher_interactions(timeline)}
+
+
+@router.post("/teacher-interactions")
+async def create_teacher_interaction(payload: dict):
+    return {"event": simulation_service.create_teacher_interaction(payload)}
