@@ -32,7 +32,8 @@ export function useSimulationWS() {
     }
 
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
-    const wsUrl = `${proto}://localhost:8000/ws/simulation`
+    const wsHost = import.meta.env.VITE_API_HOST || `${window.location.hostname}:8000`
+    const wsUrl = `${proto}://${wsHost}/ws/simulation`
 
     const connect = () => {
       ws = new WebSocket(wsUrl)
