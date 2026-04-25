@@ -23,7 +23,6 @@ import { agentsApi } from '../api/client'
 import { formatMood, formatScore, getTierColor, getTierLabel, roundToHalf } from '../utils/format'
 import { band, stressLabel } from '../utils/studentState'
 import { ComparisonDialog } from './ComparisonDialog'
-import { TeacherEventFeed } from './TeacherEventFeed'
 import { SubjectRadarChart } from './SubjectRadarChart'
 
 export function StudentDrawer({
@@ -306,7 +305,13 @@ export function StudentDrawer({
 
       {agent?.recent_teacher_interactions?.length > 0 && (
         <Box sx={{ mb: 2 }}>
-          <TeacherEventFeed events={agent.recent_teacher_interactions} />
+          <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>交互记录</Typography>
+          {agent.recent_teacher_interactions.map((interaction, i) => (
+            <Paper key={i} sx={{ p: 1, mb: 0.5, borderRadius: 1, bgcolor: '#fafaf8', border: '1px solid #e8e5e0' }}>
+              <Typography variant="caption" sx={{ color: '#6b645c' }}>{interaction.day || '-'}</Typography>
+              <Typography variant="body2">{interaction.message || interaction.content || ''}</Typography>
+            </Paper>
+          ))}
         </Box>
       )}
 

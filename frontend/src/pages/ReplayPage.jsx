@@ -15,7 +15,7 @@ import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'rec
 import { agentsApi, resultsApi, simulationApi } from '../api/client'
 import { useMode } from '../hooks/useMode'
 import { formatScore, roundToHalf } from '../utils/format'
-import { TeacherEventFeed } from '../components/TeacherEventFeed'
+
 
 export function ReplayPage({ mode }) {
   const { isProfessional } = useMode()
@@ -35,6 +35,13 @@ export function ReplayPage({ mode }) {
   useEffect(() => {
     simulationApi.getSessions().then((r) => setSessions(r.data?.sessions || []))
   }, [])
+
+  const deleteSession = (sessionId) => {
+    simulationApi.deleteSession?.(sessionId).then(() => {
+      setSessions((prev) => prev.filter((s) => s.id !== sessionId))
+      if (selectedSession === sessionId) setSelectedSession(null)
+    }).catch(() => {})
+  }
 
   useEffect(() => {
     if (!selectedSession) return
@@ -88,11 +95,14 @@ export function ReplayPage({ mode }) {
         {sessions.map((s) => (
           <Paper
             key={s.id}
-            sx={{ p: 1.5, mb: 1, borderRadius: 2, cursor: 'pointer', bgcolor: selectedSession === s.id ? '#f0efec' : '#fff', border: '1px solid #e8e5e0' }}
-            onClick={() => setSelectedSession(s.id)}
+            sx={{ p: 1.5, mb: 1, borderRadius: 2, cursor: 'pointer', bgcolor: selectedSession === s.id ? '#f0efec' : '#fff', border: '1px solid #e8e5e0', display: 'flex', alignItems: 'center', gap: 1 }}
           >
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>{s.name || s.id}</Typography>
-            <Typography variant="caption" sx={{ color: '#6b645c' }}>{s.created_at}</Typography>
+            <Box sx={{ flex: 1 }} onClick={() => setSelectedSession(s.id)}>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>{s.name || s.id}</Typography>
+              <Typography variant="caption" sx={{ color: '#6b645c' }}>{s.created_at}</Typography>
+            </Box>
+            <Button size="small" onClick={(e) => { e.stopPropagation(); deleteSession(s.id) }}
+              sx={{ minWidth: 0, p: 0.3, color: '#c9554d', fontSize: 14 }}>✕</Button>
           </Paper>
         ))}
       </Paper>
@@ -113,6 +123,18 @@ export function ReplayPage({ mode }) {
           onChange={(_, v) => setDay(v)}
           sx={{ mb: 2 }}
         />
+
+        {dayData?.day_summary && (
+          <Paper sx={{ p: 1.5, borderRadius: 3, border: '1px solid #e8e5e0', mb: 2, bgcolor: '#fafaf8' }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 1, textAlign: 'center' }}>
+              <Box><Typography variant="caption" sx={{ color: '#6b645c' }}>均分</Typography><Typography sx={{ fontWeight: 600 }}>{formatScore(dayData.day_summary.avg_score)}</Typography></Box>
+              <Box><Typography variant="caption" sx={{ color: '#6b645c' }}>情绪</Typography><Typography sx={{ fontWeight: 600 }}>{(dayData.day_summary.avg_mood || 0).toFixed(2)}</Typography></Box>
+              <Box><Typography variant="caption" sx={{ color: '#6b645c' }}>焦虑</Typography><Typography sx={{ fontWeight: 600 }}>{(dayData.day_summary.avg_anxiety || 0).toFixed(2)}</Typography></Box>
+              <Box><Typography variant="caption" sx={{ color: '#6b645c' }}>分差</Typography><Typography sx={{ fontWeight: 600 }}>{formatScore(dayData.day_summary.score_spread)}</Typography></Box>
+              <Box><Typography variant="caption" sx={{ color: '#6b645c' }}>异常</Typography><Typography sx={{ fontWeight: 600 }}>{dayData.day_summary.anomaly_count || 0}</Typography></Box>
+            </Box>
+          </Paper>
+        )}
 
         <Box sx={{ display: 'flex', gap: 2 }}>
           {/* Student list */}
@@ -215,7 +237,13 @@ export function ReplayPage({ mode }) {
                     </Typography>
                     {selectedAgent?.recent_teacher_interactions?.length > 0 && (
                       <Box sx={{ mt: 2 }}>
-                        <TeacherEventFeed events={selectedAgent.recent_teacher_interactions} />
+                        <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>交互记录</Typography>
+                        {selectedAgent.recent_teacher_interactions.map((interaction, i) => (
+                          <Paper key={i} sx={{ p: 1, mb: 0.5, borderRadius: 1, bgcolor: '#fafaf8', border: '1px solid #e8e5e0' }}>
+                            <Typography variant="caption" sx={{ color: '#6b645c' }}>{interaction.day || '-'}</Typography>
+                            <Typography variant="body2">{interaction.message || interaction.content || ''}</Typography>
+                          </Paper>
+                        ))}
                       </Box>
                     )}
                   </Box>
