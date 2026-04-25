@@ -87,3 +87,27 @@ def test_clamp_soft_state_delta_limits_extreme_values():
     assert clamp_soft_state_delta(-0.9) == -0.12
     assert clamp_soft_state_delta(0.05) == 0.05
     assert clamp_soft_state_delta(-0.05) == -0.05
+
+
+def test_student_agent_sets_default_soft_state():
+    from v1.agents.student_agent import StudentAgent
+
+    class FakeLLM:
+        async def acompletion(self, prompt):
+            return "今天我打算先复盘数学错题。"
+
+    agent = StudentAgent(
+        agent_id="agent_001",
+        name="陈明",
+        profile={"personality": {"anxiety": 0.4}, "archetype": "沉默的学霸"},
+        data_pool={"score": 620, "mood": 0.6, "study_hours": 8, "day": 0},
+        llm=FakeLLM(),
+    )
+    assert agent.custom_data_pool["motivation"] == 0.6
+    assert agent.custom_data_pool["stress_response"] == "stabilizing"
+    assert agent.custom_data_pool["confidence"] == 0.55
+    assert agent.custom_data_pool["teacher_trust"] == 0.5
+    assert agent.custom_data_pool["strategy_clarity"] == 0.5
+    assert agent.custom_data_pool["fatigue"] == 0.35
+    assert agent.custom_data_pool["discipline_risk"] == 0.3
+    assert agent.custom_data_pool["support_need"] == 0.4

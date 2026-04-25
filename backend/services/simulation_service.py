@@ -475,6 +475,14 @@ class SimulationService:
             cheating_result=cheating_result,
             emotional_valence=emotional_valence,
             exam_difficulty=row.get("exam_difficulty") or agent.custom_data_pool.get("exam_difficulty"),
+            motivation=float(agent.custom_data_pool.get("motivation", 0.6)),
+            confidence=float(agent.custom_data_pool.get("confidence", 0.55)),
+            stress_response=str(agent.custom_data_pool.get("stress_response", "stabilizing")),
+            teacher_trust=float(agent.custom_data_pool.get("teacher_trust", 0.5)),
+            strategy_clarity=float(agent.custom_data_pool.get("strategy_clarity", 0.5)),
+            fatigue=float(agent.custom_data_pool.get("fatigue", 0.35)),
+            discipline_risk=float(agent.custom_data_pool.get("discipline_risk", 0.3)),
+            support_need=float(agent.custom_data_pool.get("support_need", 0.4)),
         )
         return agent, row, state
 
@@ -545,6 +553,14 @@ class SimulationService:
             cheating_result=cheating_result,
             emotional_valence=emotional_valence,
             exam_difficulty=row.get("exam_difficulty") or agent.custom_data_pool.get("exam_difficulty"),
+            motivation=float(agent.custom_data_pool.get("motivation", 0.6)),
+            confidence=float(agent.custom_data_pool.get("confidence", 0.55)),
+            stress_response=str(agent.custom_data_pool.get("stress_response", "stabilizing")),
+            teacher_trust=float(agent.custom_data_pool.get("teacher_trust", 0.5)),
+            strategy_clarity=float(agent.custom_data_pool.get("strategy_clarity", 0.5)),
+            fatigue=float(agent.custom_data_pool.get("fatigue", 0.35)),
+            discipline_risk=float(agent.custom_data_pool.get("discipline_risk", 0.3)),
+            support_need=float(agent.custom_data_pool.get("support_need", 0.4)),
         )
         return agent, row, state
 

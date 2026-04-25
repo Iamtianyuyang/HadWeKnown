@@ -63,6 +63,19 @@ class StudentAgent:
         self.llm = llm
         self.params = params or StudentAgentParams()
         self._rng = random.Random(rng_seed)
+        soft_defaults = {
+            "motivation": 0.6,
+            "confidence": 0.55,
+            "stress_response": "stabilizing",
+            "teacher_trust": 0.5,
+            "strategy_clarity": 0.5,
+            "fatigue": 0.35,
+            "discipline_risk": 0.3,
+            "support_need": 0.4,
+        }
+        for key, value in soft_defaults.items():
+            self.custom_data_pool.setdefault(key, value)
+
         self.study_block = StudyBlock(
             llm=self.llm,
             agent=self,
