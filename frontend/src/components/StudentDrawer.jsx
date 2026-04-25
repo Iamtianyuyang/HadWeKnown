@@ -19,7 +19,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 
 import { agentsApi } from '../api/client'
-import { useMode } from '../hooks/useMode'
+
 import { formatMood, formatScore, getTierColor, getTierLabel, roundToHalf } from '../utils/format'
 import { band, stressLabel } from '../utils/studentState'
 import { ComparisonDialog } from './ComparisonDialog'
@@ -34,7 +34,6 @@ export function StudentDrawer({
   onNext,
   dayData,
 }) {
-  const { isProfessional } = useMode()
   const theme = useTheme()
   const isMobile = useMediaQuery(theme.breakpoints.down('md'))
   const [historyA, setHistoryA] = useState([])
