@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { Box, Dialog, DialogContent, DialogTitle, IconButton, Tab, Tabs, Typography } from '@mui/material'
+import { Dialog, DialogContent, DialogTitle, IconButton, Tab, Tabs, Typography } from '@mui/material'
 
 import CloseIcon from '@mui/icons-material/Close'
 
@@ -19,7 +19,7 @@ export function ComparisonDialog({ open, agentId, agentName, onClose }) {
       setTimeline(null)
       return
     }
-    resultsApi.getAgentTimeline(agentId).then((r) => setTimeline(r.data)).catch(() => setTimeline(null))
+    resultsApi.getAgentTimeline(agentId).then((r) => setTimeline(r.data)).catch(() => setTimeline(undefined))
   }, [open, agentId])
 
   const tabs = [
