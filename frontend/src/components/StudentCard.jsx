@@ -3,6 +3,7 @@ import { Box, Chip, Paper, Typography } from '@mui/material'
 import { useMode } from '../hooks/useMode'
 import { formatScore, getMoodColor, getTierColor, getTierLabel } from '../utils/format'
 import { band } from '../utils/studentState'
+import { SoftStateGauge } from './SoftStateGauge'
 
 export function StudentCard({ agent, selected, onClick }) {
   const { isProfessional } = useMode()
@@ -86,10 +87,10 @@ export function StudentCard({ agent, selected, onClick }) {
         />
       </Box>
 
-      <Box sx={{ display: 'flex', gap: 0.5, mt: 0.5 }}>
-        <Chip label={`动机 ${band(agent?.motivation || 0)}`} size="small" sx={{ fontSize: 10, height: 22 }} />
-        <Chip label={`信心 ${band(agent?.confidence || 0)}`} size="small" sx={{ fontSize: 10, height: 22 }} />
-        <Chip label={`策略 ${band(agent?.strategy_clarity || 0)}`} size="small" sx={{ fontSize: 10, height: 22 }} />
+      <Box sx={{ display: 'flex', justifyContent: 'space-around', mt: 1 }}>
+        <SoftStateGauge stateKey="motivation" value={agent?.motivation || 0} size={36} />
+        <SoftStateGauge stateKey="confidence" value={agent?.confidence || 0} size={36} />
+        <SoftStateGauge stateKey="strategy_clarity" value={agent?.strategy_clarity || 0} size={36} />
       </Box>
 
       {isAnomaly && (

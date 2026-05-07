@@ -23,6 +23,8 @@ import { agentsApi } from '../api/client'
 import { formatMood, formatScore, getTierColor, getTierLabel, roundToHalf } from '../utils/format'
 import { band, stressLabel } from '../utils/studentState'
 import { ComparisonDialog } from './ComparisonDialog'
+import { DecisionEffectPanel } from './DecisionEffectPanel'
+import { SoftStateBar } from './SoftStateGauge'
 import { SubjectRadarChart } from './SubjectRadarChart'
 
 export function StudentDrawer({
@@ -231,17 +233,27 @@ export function StudentDrawer({
         </Paper>
       )}
 
+      <DecisionEffectPanel
+        decision={agent?.last_decision}
+        scoreDelta={agent?.score_delta}
+        moodDelta={agent?.mood ? agent.mood - (lastA?.mood || agent.mood) : 0}
+        anxietyDelta={agent?.anxiety_level ? agent.anxiety_level - (lastA?.anxiety_level || agent.anxiety_level) : 0}
+      />
+
       <Paper sx={{ p: 1.5, borderRadius: 2, mb: 2, border: '1px solid #e8e5e0' }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>学生状态</Typography>
-        <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
-          <Box><Typography variant="caption">动机</Typography><Typography variant="body2">{band(agent?.motivation)}</Typography></Box>
-          <Box><Typography variant="caption">信心</Typography><Typography variant="body2">{band(agent?.confidence)}</Typography></Box>
-          <Box><Typography variant="caption">压力反应</Typography><Typography variant="body2">{stressLabel(agent?.stress_response)}</Typography></Box>
-          <Box><Typography variant="caption">老师信任</Typography><Typography variant="body2">{band(agent?.teacher_trust)}</Typography></Box>
-          <Box><Typography variant="caption">策略清晰度</Typography><Typography variant="body2">{band(agent?.strategy_clarity)}</Typography></Box>
-          <Box><Typography variant="caption">疲惫</Typography><Typography variant="body2">{band(agent?.fatigue)}</Typography></Box>
-          <Box><Typography variant="caption">纪律风险</Typography><Typography variant="body2">{band(agent?.discipline_risk)}</Typography></Box>
-          <Box><Typography variant="caption">支持需求</Typography><Typography variant="body2">{band(agent?.support_need)}</Typography></Box>
+        <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1.5 }}>学生状态</Typography>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+          <SoftStateBar stateKey="motivation" value={agent?.motivation || 0} />
+          <SoftStateBar stateKey="confidence" value={agent?.confidence || 0} />
+          <SoftStateBar stateKey="strategy_clarity" value={agent?.strategy_clarity || 0} />
+          <SoftStateBar stateKey="teacher_trust" value={agent?.teacher_trust || 0} />
+          <SoftStateBar stateKey="fatigue" value={agent?.fatigue || 0} />
+          <SoftStateBar stateKey="discipline_risk" value={agent?.discipline_risk || 0} />
+          <SoftStateBar stateKey="support_need" value={agent?.support_need || 0} />
+        </Box>
+        <Box sx={{ mt: 1.5, display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Typography variant="caption" sx={{ color: '#6b645c' }}>压力反应:</Typography>
+          <Chip label={stressLabel(agent?.stress_response)} size="small" sx={{ fontSize: 11, height: 22 }} />
         </Box>
       </Paper>
 
