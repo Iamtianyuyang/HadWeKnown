@@ -8,17 +8,12 @@
 
 ```text
 HadWeKnown/
-├── AgentSociety/     # AgentSociety2 框架（上游代码）
 ├── backend/          # FastAPI 后端（全栈接口 + WebSocket）
 ├── frontend/         # React + Vite 前端可视化
 ├── v1/               # 核心模拟实现（CLI + 分析）
-├──china_highschool_reference.md
+├── china_highschool_reference.md
 └── README.md
 ```
-
-## AgentSociety 项目链接
-
-- GitHub（上游项目）：https://github.com/tsinghua-fib-lab/AgentSociety
 
 ## 快速开始（CLI）
 

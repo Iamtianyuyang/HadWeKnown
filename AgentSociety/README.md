@@ -1,1 +1,0 @@
-packages/agentsociety/README.md

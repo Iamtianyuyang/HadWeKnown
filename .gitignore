@@ -42,8 +42,15 @@ snapshots/
 frontend/node_modules/
 frontend/dist/
 
-# AgentSociety data
-agentsociety_data/
+# Node modules (root)
+node_modules/
+
+# Git worktrees
+.worktrees/
+
+# Superpowers
+.superpowers/
+docs/
 
 # Environment variables
 .env
