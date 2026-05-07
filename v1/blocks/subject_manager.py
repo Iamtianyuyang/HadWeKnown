@@ -158,6 +158,7 @@ class SubjectManager:
         study_hours: float,
         score_model: dict | None = None,
         rng: random.Random | None = None,
+        soft_state: dict | None = None,
     ) -> dict[str, float]:
         if rng is None:
             rng = random.Random()
@@ -168,35 +169,91 @@ class SubjectManager:
         daily_gain = float(sm.get("daily_gain_scale", 0.08))
         noise_sigma = float(sm.get("daily_noise_sigma", 0.5))
 
+        state = soft_state or {}
+        motivation = float(state.get("motivation", 0.6))
+        confidence = float(state.get("confidence", 0.55))
+        fatigue = float(state.get("fatigue", 0.35))
+        discipline = float(state.get("discipline_risk", 0.3))
+        teacher_trust = float(state.get("teacher_trust", 0.5))
+        strategy_clarity = float(state.get("strategy_clarity", 0.5))
+
         imb = self.imbalance_penalty()
         deltas: dict[str, float] = {}
 
         for name in self.SUBJECTS:
             s = self.subjects[name]
             mf = self.method_factor(name, decision)
-            ceiling_factor = max(0.18, (s.max_score * 0.9 - s.score) / (s.max_score * 0.5))
-            matthew = 1.0 + self.MATTHEW_EFFECT[name] * (s.ability - 0.5)
-            anxiety_penalty = max(0.0, anxiety - 0.6) * anxiety_penalty_scale * (1.5 if s.is_weak else 1.0)
+
+            # Ceiling factor: 边际递减，避免负值
+            score_ratio = s.score / s.max_score
+            ceiling_factor = max(0.15, 1.0 - score_ratio * 0.8)
+
+            # 马太效应: 非线性，高能力者优势更大
+            matthew = 1.0 + self.MATTHEW_EFFECT[name] * max(0, s.ability - 0.5) ** 1.3
+
+            # 焦虑效应: 倒U型，适度焦虑提升专注力
+            optimal_anxiety = 0.45
+            anxiety_distance = abs(anxiety - optimal_anxiety)
+            anxiety_effect = 1.0 - anxiety_distance * 0.6
+            if anxiety > 0.7:
+                anxiety_effect -= (anxiety - 0.7) * anxiety_penalty_scale * (1.5 if s.is_weak else 1.0)
+            anxiety_factor = max(0.4, anxiety_effect)
+
+            # 情绪因子: 弱科需要更高情绪才能有效学习
             if not s.is_weak and mood > 0.6:
-                mood_factor = mood * 1.2
+                mood_factor = mood * 1.15
             else:
-                mood_factor = mood
-            if sleep_hours < 5.8:
+                mood_factor = mood * 0.95 + 0.05
+
+            # 睡眠因子: 非线性，严重不足惩罚更大
+            if sleep_hours < 5.0:
+                sleep_factor = 0.6
+            elif sleep_hours < 6.0:
                 sleep_factor = 0.8
-            elif sleep_hours < 7.2:
-                sleep_factor = 1.0
+            elif sleep_hours < 7.0:
+                sleep_factor = 0.95
+            elif sleep_hours < 8.0:
+                sleep_factor = 1.05
             else:
-                sleep_factor = 1.08
+                sleep_factor = 1.1
+
+            # 学习时长: 边际递减效应
+            effective_hours = study_hours ** 0.85
+
+            # 疲劳惩罚: 高疲劳降低学习效率
+            fatigue_penalty = 1.0 - fatigue * 0.3
+
+            # 动机加成: 高动机提升学习效果
+            motivation_bonus = 1.0 + (motivation - 0.5) * 0.3
+
+            # 自律加成: 低自律风险=高自律
+            discipline_bonus = 1.0 + (1.0 - discipline) * 0.15
+
+            # 策略清晰度: 明确的学习策略提升效率
+            strategy_bonus = 1.0 + strategy_clarity * 0.2
+
+            # 信心加成: 适度信心提升学习效果
+            confidence_bonus = 1.0 + (confidence - 0.5) * 0.2
+
+            # 弱科额外投入: 弱科需要更多关注
+            weak_bonus = 1.15 if s.is_weak and "弱科" in decision else 1.0
+
             base = (
                 (mood_factor * mood_weight + mf * method_weight)
-                * study_hours
+                * effective_hours
                 * daily_gain
                 * sleep_factor
                 * ceiling_factor
                 * self.GROWTH_RATES[name]
                 * matthew
+                * anxiety_factor
+                * fatigue_penalty
+                * motivation_bonus
+                * discipline_bonus
+                * strategy_bonus
+                * confidence_bonus
+                * weak_bonus
                 / 6
-                - anxiety_penalty
                 - imb / 6
             )
             noise = rng.gauss(0, noise_sigma)

@@ -125,7 +125,10 @@ class StudyBlock:
                 delta = clamp_soft_state_delta(float(pending_effect[field]))
                 pool[field] = max(0.0, min(1.0, current + delta))
 
-        mood = float(pool["mood"]) + self._mood_delta(decision)
+        # 更新软状态
+        self._update_soft_state(decision, pool, profile)
+
+        mood = float(pool["mood"]) + self._mood_delta(decision, context)
         mood += (0.55 - mood) * 0.08
         pool["mood"] = max(0.2, min(0.95, mood))
         pool["anxiety_level"] = max(0.05, min(0.95, float(pool["anxiety_level"]) + self._anxiety_delta(decision, context)))
@@ -154,6 +157,65 @@ class StudyBlock:
 
         return self.update_from_decision(decision, context)
 
+    def _update_soft_state(self, decision: str, pool: dict[str, Any], profile: dict[str, Any]) -> None:
+        """根据决策更新软状态（动机、信心、疲劳等）。"""
+        personality = profile.get("personality", {})
+        resilience = float(personality.get("resilience", 0.5))
+        discipline = float(personality.get("discipline", 0.5))
+        social = float(personality.get("social", 0.5))
+
+        # 动机变化
+        motivation_delta = 0.0
+        if any(word in decision for word in ["坚持", "专注", "努力", "奋斗", "相信"]):
+            motivation_delta += 0.02
+        if any(word in decision for word in ["放弃", "摆烂", "无力", "崩溃"]):
+            motivation_delta -= 0.03
+        if any(word in decision for word in ["进步", "突破", "提高"]):
+            motivation_delta += 0.03
+        pool["motivation"] = max(0.1, min(0.95, float(pool.get("motivation", 0.6)) + motivation_delta))
+
+        # 信心变化
+        confidence_delta = 0.0
+        if any(word in decision for word in ["进步", "突破", "相信", "掌握"]):
+            confidence_delta += 0.025
+        if any(word in decision for word in ["失败", "退步", "不会", "不懂", "焦虑"]):
+            confidence_delta -= 0.02
+        # 韧性缓冲信心下降
+        if confidence_delta < 0:
+            confidence_delta *= (1.0 - resilience * 0.4)
+        pool["confidence"] = max(0.1, min(0.95, float(pool.get("confidence", 0.55)) + confidence_delta))
+
+        # 疲劳变化
+        fatigue_delta = 0.0
+        if any(word in decision for word in ["通宵", "熬夜", "刷题", "做题", "学习"]):
+            fatigue_delta += 0.03
+        if any(word in decision for word in ["休息", "睡觉", "补觉", "放松", "散步", "运动"]):
+            fatigue_delta -= 0.04
+        if any(word in decision for word in ["发呆", "走神", "游戏", "视频"]):
+            fatigue_delta -= 0.02
+        # 疲劳自然衰减
+        fatigue_delta -= 0.01
+        pool["fatigue"] = max(0.0, min(0.95, float(pool.get("fatigue", 0.35)) + fatigue_delta))
+
+        # 自律风险变化（低值=高自律）
+        discipline_delta = 0.0
+        if any(word in decision for word in ["计划", "整理", "复盘", "总结", "规律"]):
+            discipline_delta -= 0.015
+        if any(word in decision for word in ["摆烂", "拖延", "放弃", "游戏", "视频"]):
+            discipline_delta += 0.02
+        # 习惯养成: 高自律的人更容易保持
+        if float(pool.get("discipline_risk", 0.3)) < 0.3:
+            discipline_delta -= 0.005
+        pool["discipline_risk"] = max(0.05, min(0.9, float(pool.get("discipline_risk", 0.3)) + discipline_delta))
+
+        # 策略清晰度变化
+        strategy_delta = 0.0
+        if any(word in decision for word in ["计划", "整理", "复盘", "总结", "专项", "针对性"]):
+            strategy_delta += 0.02
+        if any(word in decision for word in ["盲刷", "随机", "随便", "无目的"]):
+            strategy_delta -= 0.02
+        pool["strategy_clarity"] = max(0.1, min(0.95, float(pool.get("strategy_clarity", 0.5)) + strategy_delta))
+
     def _fallback_decision(self, profile: dict[str, Any], pool: dict[str, Any], context: str) -> str:
         name = str(profile.get("name", "我"))
         weak_subject = "数学"
@@ -167,32 +229,115 @@ class StudyBlock:
         minutes = 45 if study_hours >= 7 else 30
         return f"我是{name}，先用{minutes}分钟复盘{weak_subject}错题，再做同类3题并记录1条改进点。"
 
-    def _mood_delta(self, decision: str) -> float:
+    def _mood_delta(self, decision: str, context: str = "") -> float:
+        pool = self.agent.custom_data_pool
+        profile = self.agent.profile
+        personality = profile.get("personality", {})
+        current_mood = float(pool.get("mood", 0.5))
+        anxiety = float(pool.get("anxiety_level", 0.5))
+        sleep_hours = float(pool.get("sleep_hours", 6.5))
+        fatigue = float(pool.get("fatigue", 0.35))
+        social = float(personality.get("social", 0.5))
+        resilience = float(personality.get("resilience", 0.5))
+
+        # 情绪惯性: 情绪倾向于保持当前状态
+        mood_inertia = (0.5 - current_mood) * 0.05
+
         # 正面情绪行为
         positive = ["专注", "坚持", "进步", "突破", "相信", "放松", "开心", "愉快", "散步", "聊天", "聚会", "听音乐", "运动", "睡觉", "补觉", "请教", "去老师办公室", "总结", "整理", "复盘"]
         # 负面情绪行为
-        negative = ["放弃", "焦虑", "崩溃", "失眠", "无力", "担心", "害怕", "紧张", "自责", "后悔", "撕书", "摔东西", "哭", "失眠"]
+        negative = ["放弃", "焦虑", "崩溃", "失眠", "无力", "担心", "害怕", "紧张", "自责", "后悔", "撕书", "摔东西", "哭"]
         # 中国高中特有但情绪中性或轻微正面（压力释放）
         stress_release = ["课间操", "跑操", "打球", "运动", "食堂排队背书", "午休打球", "课间聊天", "抄笔记", "借笔记", "听音乐"]
         # 娱乐活动（短期提升情绪，可能有罪恶感）
         entertainment = ["发呆", "走神", "看小说", "玩游戏", "刷视频", "追剧", "玩手机游戏", "逛街", "看电影", "和朋友聚餐"]
         # 迷信行为（心理安慰，短期正面）
         superstition = ["拜神", "求好运", "转发锦鲤"]
+        # 社交互动
+        social_activities = ["聊天", "聚会", "朋友", "同学", "同桌"]
 
-        score = sum(1 for w in positive if w in decision) - sum(1 for w in negative if w in decision)
-        # 压力释放活动
-        score += sum(0.5 for w in stress_release if w in decision)
-        # 娱乐活动通常会提升情绪但可能带来焦虑
+        # 基础情绪变化
+        positive_score = sum(1 for w in positive if w in decision)
+        negative_score = sum(1 for w in negative if w in decision)
+        base_delta = (positive_score - negative_score) * 0.03
+
+        # 压力释放活动: 根据社交属性调整效果
+        stress_release_score = sum(1 for w in stress_release if w in decision)
+        stress_delta = stress_release_score * 0.02 * (1.0 + social * 0.3)
+
+        # 娱乐活动: 短期提升但可能有罪恶感
+        entertainment_delta = 0.0
         if any(w in decision for w in entertainment):
-            score += 0.5  # 短期情绪提升
-        # 迷信行为（心理安慰）
+            # 社交属性高的人娱乐后罪恶感低
+            guilt_factor = max(0.3, 1.0 - social * 0.5)
+            # 焦虑高的人娱乐后罪恶感更强
+            anxiety_guilt = anxiety * 0.3 if anxiety > 0.6 else 0.0
+            entertainment_delta = 0.04 * (1.0 - guilt_factor - anxiety_guilt)
+
+        # 迷信行为: 心理安慰效果，焦虑越高效果越明显
+        superstition_delta = 0.0
         if any(w in decision for w in superstition):
-            score += 0.3  # 短期心理安慰
-        return score * 0.02
+            superstition_delta = 0.025 * (1.0 + anxiety * 0.5)
+
+        # 社交互动: 根据社交属性调整
+        social_delta = 0.0
+        if any(w in decision for w in social_activities):
+            social_delta = 0.02 * social
+
+        # 睡眠影响: 睡眠不足降低情绪
+        sleep_mood_effect = 0.0
+        if sleep_hours < 5.5:
+            sleep_mood_effect = -0.04
+        elif sleep_hours < 6.5:
+            sleep_mood_effect = -0.02
+        elif sleep_hours > 7.5:
+            sleep_mood_effect = 0.02
+
+        # 疲劳影响: 高疲劳降低情绪
+        fatigue_mood_effect = -fatigue * 0.03
+
+        # 焦虑影响: 高焦虑降低情绪
+        anxiety_mood_effect = 0.0
+        if anxiety > 0.7:
+            anxiety_mood_effect = -(anxiety - 0.7) * 0.1
+
+        # 韧性加成: 高韧性的人情绪恢复更快
+        resilience_bonus = 0.0
+        if current_mood < 0.4:
+            resilience_bonus = resilience * 0.02
+
+        # 考试压力: 考试期间情绪波动更大
+        exam_stress = 0.0
+        if any(word in context for word in ["月考", "期中", "一模", "二模", "高考"]):
+            exam_stress = -0.02 * (1.0 - resilience * 0.5)
+
+        total_delta = (
+            mood_inertia
+            + base_delta
+            + stress_delta
+            + entertainment_delta
+            + superstition_delta
+            + social_delta
+            + sleep_mood_effect
+            + fatigue_mood_effect
+            + anxiety_mood_effect
+            + resilience_bonus
+            + exam_stress
+        )
+
+        return total_delta
 
     def _score_delta(self, pool: dict[str, Any], decision: str) -> float:
         if hasattr(self.agent, 'subject_manager') and self.agent.subject_manager:
             old_total = self.agent.subject_manager.total_score()
+            soft_state = {
+                "motivation": float(pool.get("motivation", 0.6)),
+                "confidence": float(pool.get("confidence", 0.55)),
+                "fatigue": float(pool.get("fatigue", 0.35)),
+                "discipline_risk": float(pool.get("discipline_risk", 0.3)),
+                "teacher_trust": float(pool.get("teacher_trust", 0.5)),
+                "strategy_clarity": float(pool.get("strategy_clarity", 0.5)),
+            }
             self.agent.subject_manager.daily_update(
                 decision,
                 float(pool["mood"]),
@@ -201,6 +346,7 @@ class StudyBlock:
                 float(pool["study_hours"]),
                 self._score_model,
                 self._rng,
+                soft_state,
             )
             pool["score"] = self.agent.subject_manager.total_score()
             pool["subjects"] = self.agent.subject_manager.to_dict()
@@ -248,64 +394,177 @@ class StudyBlock:
     def _anxiety_delta(self, decision: str, context: str) -> float:
         pool = self.agent.custom_data_pool
         profile = self.agent.profile
+        personality = profile.get("personality", {})
         current_anxiety = float(pool.get("anxiety_level", 0.5))
-        baseline_anxiety = float(profile.get("personality", {}).get("anxiety", 0.5))
+        baseline_anxiety = float(personality.get("anxiety", 0.5))
+        resilience = float(personality.get("resilience", 0.5))
+        social = float(personality.get("social", 0.5))
+        discipline = float(personality.get("discipline", 0.5))
         days_until_gaokao = self.params.days_until_gaokao
         day = int(pool.get("day", 0))
+        mood = float(pool.get("mood", 0.5))
+        sleep_hours = float(pool.get("sleep_hours", 6.5))
 
-        # Mean reversion: anxiety naturally drifts back toward baseline
+        # 均值回归: 焦虑自然回归基线
         reversion_speed = 0.08
         mean_reversion = (baseline_anxiety - current_anxiety) * reversion_speed
 
-        delta = mean_reversion  # Start with natural decay toward baseline
+        delta = mean_reversion
 
-        # Exam events increase anxiety (diminishing effect as anxiety gets higher)
+        # 适度焦虑效应: 适度焦虑提升专注力（倒U型）
+        optimal_anxiety = 0.45
+        if abs(current_anxiety - optimal_anxiety) < 0.15:
+            # 在最优区间内，焦虑稳定
+            delta *= 0.5
+
+        # 考试事件: 焦虑增加（边际递减）
         if any(word in context for word in ["月考", "期中", "一模", "二模", "高考"]):
-            delta += 0.04 * (1.0 - current_anxiety)  # Diminishing returns
+            exam_anxiety = 0.05 * (1.0 - current_anxiety * 0.5)
+            # 高韧性缓解考试焦虑
+            exam_anxiety *= (1.0 - resilience * 0.4)
+            delta += exam_anxiety
 
-        # Study actions reduce anxiety more effectively
-        if any(word in decision for word in ["复盘", "拆解", "计划", "坚持", "专注", "整理"]):
-            delta -= 0.03
+        # 学习行为: 有效学习降低焦虑
+        effective_study = ["复盘", "拆解", "计划", "坚持", "专注", "整理", "总结", "请教", "专项"]
+        if any(word in decision for word in effective_study):
+            study_relief = 0.04
+            # 高自律的人学习后焦虑降低更多
+            study_relief *= (1.0 + discipline * 0.3)
+            delta -= study_relief
 
-        # Breakdown/negative emotions increase anxiety
-        if any(word in decision for word in ["崩溃", "无力", "放弃", "焦虑", "担心", "紧张"]):
-            delta += 0.05 * (1.0 - current_anxiety)
+        # 负面情绪: 焦虑增加（韧性缓冲）
+        negative_emotions = ["崩溃", "无力", "放弃", "焦虑", "担心", "紧张"]
+        if any(word in decision for word in negative_emotions):
+            negative_impact = 0.06 * (1.0 - current_anxiety * 0.3)
+            negative_impact *= (1.0 - resilience * 0.5)
+            delta += negative_impact
 
-        # Entertainment guilt (only if not counterbalanced by true relaxation)
+        # 娱乐负罪感: 个体差异化
         entertainment_guilt = ["游戏", "玩游戏", "刷视频", "追剧", "看小说", "发呆", "走神", "逛街"]
         if any(word in decision for word in entertainment_guilt):
             true_relaxation = ["散步", "听音乐", "运动", "跑步", "聊天", "朋友"]
             if not any(word in decision for word in true_relaxation):
-                delta += 0.015  # Reduced from 0.02
+                # 社交属性高的人娱乐后罪恶感低
+                guilt_factor = max(0.3, 1.0 - social * 0.4)
+                # 焦虑高的人罪恶感更强
+                anxiety_amplifier = 1.0 + max(0, current_anxiety - 0.5) * 0.5
+                guilt_delta = 0.02 * guilt_factor * anxiety_amplifier
+                delta += guilt_delta
 
-        # True relaxation reduces anxiety more effectively
+        # 真正放松: 有效降低焦虑
         true_relaxation = ["散步", "听音乐", "运动", "跑步", "聊天", "朋友"]
         if any(word in decision for word in true_relaxation):
-            delta -= 0.025
+            relaxation_relief = 0.03
+            # 社交属性高的人放松效果更好
+            relaxation_relief *= (1.0 + social * 0.3)
+            delta -= relaxation_relief
 
-        # Pre-exam peak: anxiety builds up naturally as exam approaches (but with cap)
+        # 睡眠影响: 睡眠不足增加焦虑
+        if sleep_hours < 5.5:
+            delta += 0.03
+        elif sleep_hours < 6.5:
+            delta += 0.01
+        elif sleep_hours > 7.5:
+            delta -= 0.01
+
+        # 情绪影响: 低情绪增加焦虑
+        if mood < 0.4:
+            delta += 0.02
+        elif mood > 0.7:
+            delta -= 0.01
+
+        # 考前焦虑峰值: 非线性增长
         days_to_gaokao = max(0, days_until_gaokao - day)
-        if 0 < days_to_gaokao <= 30:
-            # Only increase if below 0.85 (prevent overflow)
+        if 0 < days_to_gaokao <= 60:
+            # 指数增长而非线性
+            urgency = (60 - days_to_gaokao) / 60
+            exam_pressure = 0.005 * urgency ** 1.5
+            # 只有在焦虑不高时才增加
             if current_anxiety < 0.85:
-                delta += 0.003 * (31 - days_to_gaokao) / 30  # Ramps up slightly before exam
+                delta += exam_pressure
+
+        # 社交支持: 高社交属性的人焦虑更稳定
+        social_stability = social * 0.01
+        delta -= social_stability
 
         return delta
 
     def _sleep_delta(self, pool: dict[str, Any], context: str) -> float:
-        anxiety = float(pool.get("anxiety_level",0.5))
-        base = -0.08 if anxiety > 0.7 else 0.02
-        if "周日小假" in context or "月假" in context:
-            base += 0.3
-        if "考前一周" in context or "高考前夜" in context:
-            base -= 0.25
-        # 中国高中特有：作业太多写到凌晨
-        if "作业太多" in context or "通宵" in pool.get("last_decision", ""):
-            base -= 0.5  # 睡眠不足
-        # 体育课被占，能量没消耗，睡不好
-        if "体育课" in context:
+        anxiety = float(pool.get("anxiety_level", 0.5))
+        mood = float(pool.get("mood", 0.5))
+        fatigue = float(pool.get("fatigue", 0.35))
+        study_hours = float(pool.get("study_hours", 8.0))
+        current_sleep = float(pool.get("sleep_hours", 6.5))
+        profile = self.agent.profile
+        personality = profile.get("personality", {})
+        resilience = float(personality.get("resilience", 0.5))
+        discipline = float(personality.get("discipline", 0.5))
+
+        # 基础睡眠趋势: 回归健康睡眠
+        healthy_sleep = 7.0
+        base = (healthy_sleep - current_sleep) * 0.1
+
+        # 焦虑影响: 高焦虑降低睡眠质量
+        if anxiety > 0.7:
+            base -= 0.15 * (anxiety - 0.7)
+        elif anxiety > 0.6:
+            base -= 0.05 * (anxiety - 0.6)
+
+        # 情绪影响: 低情绪影响睡眠
+        if mood < 0.4:
             base -= 0.1
-        return base + self._rng.gauss(0, 0.05)
+        elif mood < 0.5:
+            base -= 0.05
+
+        # 疲劳影响: 高疲劳可能改善睡眠（身体需要恢复）
+        if fatigue > 0.7:
+            base += 0.1
+        elif fatigue > 0.5:
+            base += 0.05
+
+        # 学习时长影响: 过长学习时间影响睡眠
+        if study_hours > 10:
+            base -= 0.15
+        elif study_hours > 9:
+            base -= 0.08
+
+        # 考前压力
+        if "考前一周" in context or "高考前夜" in context:
+            base -= 0.3
+        elif any(word in context for word in ["月考", "期中", "一模", "二模"]):
+            base -= 0.1
+
+        # 假期恢复
+        if "周日小假" in context or "月假" in context:
+            base += 0.25
+            # 高韧性的人假期恢复更好
+            base += resilience * 0.1
+
+        # 作业压力
+        if "作业太多" in context or "通宵" in pool.get("last_decision", ""):
+            base -= 0.4
+
+        # 体育活动: 有助于睡眠
+        if any(word in context for word in ["体育课", "运动", "打球", "跑操"]):
+            base += 0.08
+
+        # 天气影响
+        if any(word in context for word in ["暴雨", "大雪", "雾霾"]):
+            base -= 0.05
+
+        # 生理状态
+        if any(word in context for word in ["失眠", "发烧", "肚子疼", "牙疼"]):
+            base -= 0.2
+
+        # 自律影响: 高自律的人有更规律的作息
+        base += discipline * 0.05
+
+        # 韧性影响: 高韧性的人压力下睡眠更稳定
+        if anxiety > 0.6:
+            base += resilience * 0.05
+
+        noise = self._rng.gauss(0, 0.05)
+        return base + noise
 
     def _method_factor(self, decision: str) -> float:
         # 高效学习行为
