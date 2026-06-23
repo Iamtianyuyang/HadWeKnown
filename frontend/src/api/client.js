@@ -45,3 +45,11 @@ export const agentsApi = {
   history: (agentId, params) => api.get(`/agents/${agentId}/history`, { params }),
   getRelationships: () => api.get('/agents/relationships'),
 }
+
+export const scenariosApi = {
+  getTemplates: () => api.get('/scenarios/templates'),
+  getTemplate: (id) => api.get(`/scenarios/templates/${id}`),
+  generateScenario: (data) => api.post('/scenarios/generate', data),
+  generateAgents: (data) => api.post('/scenarios/generate/agents', data),
+  generateEvents: (data) => api.post('/scenarios/generate/events', data),
+}

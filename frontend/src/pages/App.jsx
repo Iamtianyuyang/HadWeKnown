@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Box } from '@mui/material'
 
 import { resultsApi, simulationApi } from '../api/client'
-import { RunControlDrawer } from '../components/RunControlDrawer'
+import { RunControlDialog } from '../components/RunControlDialog'
 import { TopNavBar } from '../components/TopNavBar'
 import { useMode } from '../hooks/useMode'
 import { useSimulationWS } from '../hooks/useSimulationWS'
@@ -137,7 +137,7 @@ export function App() {
         themeMode={themeMode}
         onToggleTheme={handleToggleTheme}
       />
-      <RunControlDrawer
+      <RunControlDialog
         open={controlDrawerOpen}
         onClose={() => setControlDrawerOpen(false)}
         status={status}
