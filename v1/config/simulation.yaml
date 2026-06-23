@@ -2,11 +2,11 @@ llm_request:
   request_type: openai
   disable_api_under_pytest: true
   allow_openai_under_pytest: false
-  api_key: Uj8PCZu3tqLhZLCDdw-_uPhf-eTmsUTS8vZVRPNYHl0
-  base_url: https://zhenze-huhehaote.cmecloud.cn/api/coding/v1
-  model: cm-code-latest
-  temperature: 0.7
-  max_tokens: 512
+  api_key: tp-c92rle5j3kxpbph7ww2l3mgvqnemypdtsm0pe1jq745xsk18
+  base_url: https://token-plan-cn.xiaomimimo.com/v1
+  model: mimo-v2.5-pro
+  temperature: 0.8
+  max_tokens: 2048
   timeout_seconds: 30
   max_concurrency: 8
   max_retries: 3
@@ -38,7 +38,7 @@ run:
   end_day: 10
   steps: 365
   rewind_day: 5
-  request_interval_seconds: 0.0
+  request_interval_seconds: 0.5
   rng_seed: 42
   verbose_daily_log: true
   max_students_in_console: null
@@ -62,20 +62,32 @@ score_model:
   gaokao_bonus: 8.0
   gaokao_noise_scale: 0.7
   gaokao_anxiety_scale: 0.75
-
 subjects:
   type: science
-  names: [chinese, math, english, physics, chemistry, biology]
-  max_scores: {chinese: 150, math: 150, english: 150, physics: 100, chemistry: 100, biology: 100}
-
+  names:
+  - chinese
+  - math
+  - english
+  - physics
+  - chemistry
+  - biology
+  max_scores:
+    chinese: 150
+    math: 150
+    english: 150
+    physics: 100
+    chemistry: 100
+    biology: 100
 cheating_model:
   enable: true
-  types: [peek, note_pass, phone_search, leaked_paper]
-
+  types:
+  - peek
+  - note_pass
+  - phone_search
+  - leaked_paper
 super_performance_model:
   enable: true
   retraction_ratio: 0.6
-
 memory:
   window_size: 30
   compression_interval: 30

@@ -1,0 +1,442 @@
+[
+  {
+    "id": "student_001",
+    "name": "陈明",
+    "archetype": "努力型学霸",
+    "background": "普通家庭，父母都是工人，从小成绩优异，是全家的希望。",
+    "goal": "考上清华北大，不辜负父母期望。",
+    "core_conflict": "想放松但不敢，怕一松懈就掉下去。",
+    "personality": {
+      "anxiety": 0.7,
+      "social": 0.4,
+      "discipline": 0.9,
+      "resilience": 0.6
+    },
+    "subjects": {
+      "chinese": 120,
+      "math": 135,
+      "english": 125,
+      "physics": 90,
+      "chemistry": 85,
+      "biology": 80
+    }
+  },
+  {
+    "id": "student_002",
+    "name": "林小雨",
+    "archetype": "聪明但不努力",
+    "background": "家庭条件好，父母都是高知，从小被夸聪明。",
+    "goal": "考上985，但不想太累。",
+    "core_conflict": "知道自己该努力，但总是提不起劲。",
+    "personality": {
+      "anxiety": 0.3,
+      "social": 0.7,
+      "discipline": 0.3,
+      "resilience": 0.5
+    },
+    "subjects": {
+      "chinese": 110,
+      "math": 120,
+      "english": 115,
+      "physics": 80,
+      "chemistry": 75,
+      "biology": 70
+    }
+  },
+  {
+    "id": "student_003",
+    "name": "王大壮",
+    "archetype": "逆袭型",
+    "background": "农村家庭，基础差，但特别能吃苦。",
+    "goal": "考上一本，改变命运。",
+    "core_conflict": "基础太差，怎么追都追不上，但不想放弃。",
+    "personality": {
+      "anxiety": 0.6,
+      "social": 0.5,
+      "discipline": 0.8,
+      "resilience": 0.9
+    },
+    "subjects": {
+      "chinese": 90,
+      "math": 100,
+      "english": 85,
+      "physics": 70,
+      "chemistry": 65,
+      "biology": 60
+    }
+  },
+  {
+    "id": "student_004",
+    "name": "赵一诺",
+    "archetype": "焦虑型",
+    "background": "中产家庭，父母期望很高，从小上各种补习班。",
+    "goal": "考上重点大学，不让父母失望。",
+    "core_conflict": "压力太大，经常失眠，但不敢跟父母说。",
+    "personality": {
+      "anxiety": 0.9,
+      "social": 0.3,
+      "discipline": 0.7,
+      "resilience": 0.3
+    },
+    "subjects": {
+      "chinese": 115,
+      "math": 125,
+      "english": 120,
+      "physics": 85,
+      "chemistry": 80,
+      "biology": 75
+    }
+  },
+  {
+    "id": "student_005",
+    "name": "周可",
+    "archetype": "文艺型",
+    "background": "喜欢文学和艺术，但被逼着学理科。",
+    "goal": "考上大学，但想学自己喜欢的专业。",
+    "core_conflict": "想追梦但没出路，想听话但不甘心。",
+    "personality": {
+      "anxiety": 0.5,
+      "social": 0.6,
+      "discipline": 0.5,
+      "resilience": 0.6
+    },
+    "subjects": {
+      "chinese": 130,
+      "math": 100,
+      "english": 125,
+      "physics": 65,
+      "chemistry": 60,
+      "biology": 70
+    }
+  },
+  {
+    "id": "student_006",
+    "name": "郑晨",
+    "archetype": "运动型",
+    "background": "体育特长生，学习一般但体育很强。",
+    "goal": "考上体育大学，继续打球。",
+    "core_conflict": "想打球但怕耽误学习，想学习但坐不住。",
+    "personality": {
+      "anxiety": 0.4,
+      "social": 0.8,
+      "discipline": 0.4,
+      "resilience": 0.7
+    },
+    "subjects": {
+      "chinese": 85,
+      "math": 90,
+      "english": 80,
+      "physics": 70,
+      "chemistry": 65,
+      "biology": 70
+    }
+  },
+  {
+    "id": "student_007",
+    "name": "吴桐",
+    "archetype": "安静型",
+    "background": "内向安静，不太合群，但成绩不错。",
+    "goal": "考上好大学，找个稳定工作。",
+    "core_conflict": "想交朋友但不知道怎么开口。",
+    "personality": {
+      "anxiety": 0.6,
+      "social": 0.2,
+      "discipline": 0.8,
+      "resilience": 0.5
+    },
+    "subjects": {
+      "chinese": 110,
+      "math": 115,
+      "english": 110,
+      "physics": 80,
+      "chemistry": 75,
+      "biology": 80
+    }
+  },
+  {
+    "id": "student_008",
+    "name": "孙嘉禾",
+    "archetype": "社交达人",
+    "background": "人缘好，朋友多，但学习不太上心。",
+    "goal": "考上大学，和朋友在一起。",
+    "core_conflict": "想学习但朋友太多，总是被拉出去玩。",
+    "personality": {
+      "anxiety": 0.3,
+      "social": 0.9,
+      "discipline": 0.3,
+      "resilience": 0.6
+    },
+    "subjects": {
+      "chinese": 95,
+      "math": 100,
+      "english": 90,
+      "physics": 70,
+      "chemistry": 65,
+      "biology": 70
+    }
+  },
+  {
+    "id": "student_009",
+    "name": "许知远",
+    "archetype": "理想主义者",
+    "background": "喜欢哲学和历史，对高考不太在意。",
+    "goal": "找到人生的意义，不想被分数定义。",
+    "core_conflict": "想追求理想但现实不允许。",
+    "personality": {
+      "anxiety": 0.4,
+      "social": 0.5,
+      "discipline": 0.4,
+      "resilience": 0.7
+    },
+    "subjects": {
+      "chinese": 125,
+      "math": 95,
+      "english": 110,
+      "physics": 70,
+      "chemistry": 65,
+      "biology": 75
+    }
+  },
+  {
+    "id": "student_010",
+    "name": "马嘉宁",
+    "archetype": "完美主义者",
+    "background": "什么都想做到最好，但经常因为小事焦虑。",
+    "goal": "每科都考满分。",
+    "core_conflict": "追求完美但做不到，经常自我否定。",
+    "personality": {
+      "anxiety": 0.8,
+      "social": 0.4,
+      "discipline": 0.9,
+      "resilience": 0.4
+    },
+    "subjects": {
+      "chinese": 120,
+      "math": 130,
+      "english": 125,
+      "physics": 88,
+      "chemistry": 85,
+      "biology": 82
+    }
+  },
+  {
+    "id": "student_011",
+    "name": "谢安然",
+    "archetype": "佛系型",
+    "background": "家里有矿，不太在意成绩。",
+    "goal": "开心就好，考什么都行。",
+    "core_conflict": "想努力但没有动力，想放松但有点心虚。",
+    "personality": {
+      "anxiety": 0.2,
+      "social": 0.7,
+      "discipline": 0.2,
+      "resilience": 0.8
+    },
+    "subjects": {
+      "chinese": 90,
+      "math": 95,
+      "english": 85,
+      "physics": 60,
+      "chemistry": 55,
+      "biology": 65
+    }
+  },
+  {
+    "id": "student_012",
+    "name": "韩川",
+    "archetype": "叛逆型",
+    "background": "和父母关系不好，经常吵架。",
+    "goal": "考上大学，离开家。",
+    "core_conflict": "想独立但能力不够，想反抗但没底气。",
+    "personality": {
+      "anxiety": 0.5,
+      "social": 0.6,
+      "discipline": 0.3,
+      "resilience": 0.7
+    },
+    "subjects": {
+      "chinese": 100,
+      "math": 105,
+      "english": 95,
+      "physics": 75,
+      "chemistry": 70,
+      "biology": 72
+    }
+  },
+  {
+    "id": "student_013",
+    "name": "姚菲",
+    "archetype": "艺术型",
+    "background": "喜欢画画和设计，文化课一般。",
+    "goal": "考上美院。",
+    "core_conflict": "想搞艺术但怕没饭吃。",
+    "personality": {
+      "anxiety": 0.5,
+      "social": 0.5,
+      "discipline": 0.5,
+      "resilience": 0.6
+    },
+    "subjects": {
+      "chinese": 105,
+      "math": 85,
+      "english": 100,
+      "physics": 55,
+      "chemistry": 50,
+      "biology": 60
+    }
+  },
+  {
+    "id": "student_014",
+    "name": "彭博",
+    "archetype": "学霸型",
+    "background": "从小到大都是第一名，压力很大。",
+    "goal": "保持第一，考上清北。",
+    "core_conflict": "怕被超越，经常焦虑。",
+    "personality": {
+      "anxiety": 0.7,
+      "social": 0.3,
+      "discipline": 0.9,
+      "resilience": 0.5
+    },
+    "subjects": {
+      "chinese": 135,
+      "math": 145,
+      "english": 140,
+      "physics": 95,
+      "chemistry": 92,
+      "biology": 90
+    }
+  },
+  {
+    "id": "student_015",
+    "name": "梁雨薇",
+    "archetype": "敏感型",
+    "background": "心思细腻，容易受别人影响。",
+    "goal": "考上好大学，证明自己。",
+    "core_conflict": "太在意别人的看法，经常自我怀疑。",
+    "personality": {
+      "anxiety": 0.8,
+      "social": 0.5,
+      "discipline": 0.6,
+      "resilience": 0.3
+    },
+    "subjects": {
+      "chinese": 110,
+      "math": 108,
+      "english": 112,
+      "physics": 78,
+      "chemistry": 75,
+      "biology": 80
+    }
+  },
+  {
+    "id": "student_016",
+    "name": "宋清",
+    "archetype": "稳重型",
+    "background": "性格沉稳，做事有条理。",
+    "goal": "按计划学习，稳步提升。",
+    "core_conflict": "太稳了，缺乏冲劲。",
+    "personality": {
+      "anxiety": 0.3,
+      "social": 0.4,
+      "discipline": 0.9,
+      "resilience": 0.7
+    },
+    "subjects": {
+      "chinese": 115,
+      "math": 118,
+      "english": 112,
+      "physics": 82,
+      "chemistry": 80,
+      "biology": 78
+    }
+  },
+  {
+    "id": "student_017",
+    "name": "唐悦",
+    "archetype": "乐观型",
+    "background": "性格开朗，什么都看得开。",
+    "goal": "开心学习，考上什么都行。",
+    "core_conflict": "太乐观了，有时候不够努力。",
+    "personality": {
+      "anxiety": 0.2,
+      "social": 0.8,
+      "discipline": 0.4,
+      "resilience": 0.9
+    },
+    "subjects": {
+      "chinese": 105,
+      "math": 102,
+      "english": 108,
+      "physics": 72,
+      "chemistry": 70,
+      "biology": 75
+    }
+  },
+  {
+    "id": "student_018",
+    "name": "蒋南",
+    "archetype": "迷茫型",
+    "background": "不知道自己想要什么，随波逐流。",
+    "goal": "考上大学，但不知道考什么专业。",
+    "core_conflict": "没有目标，但又不敢停下来。",
+    "personality": {
+      "anxiety": 0.5,
+      "social": 0.5,
+      "discipline": 0.5,
+      "resilience": 0.5
+    },
+    "subjects": {
+      "chinese": 100,
+      "math": 105,
+      "english": 98,
+      "physics": 75,
+      "chemistry": 72,
+      "biology": 74
+    }
+  },
+  {
+    "id": "student_019",
+    "name": "何静",
+    "archetype": "独立型",
+    "background": "从小独立，不太依赖别人。",
+    "goal": "靠自己考上好大学。",
+    "core_conflict": "太独立了，不愿意求助。",
+    "personality": {
+      "anxiety": 0.4,
+      "social": 0.3,
+      "discipline": 0.8,
+      "resilience": 0.8
+    },
+    "subjects": {
+      "chinese": 112,
+      "math": 120,
+      "english": 115,
+      "physics": 85,
+      "chemistry": 82,
+      "biology": 80
+    }
+  },
+  {
+    "id": "student_020",
+    "name": "郭子昂",
+    "archetype": "竞争型",
+    "background": "好胜心强，什么都要争第一。",
+    "goal": "超过所有人，成为最强。",
+    "core_conflict": "太好胜，经常因为输了而崩溃。",
+    "personality": {
+      "anxiety": 0.6,
+      "social": 0.4,
+      "discipline": 0.7,
+      "resilience": 0.5
+    },
+    "subjects": {
+      "chinese": 118,
+      "math": 128,
+      "english": 122,
+      "physics": 88,
+      "chemistry": 85,
+      "biology": 83
+    }
+  }
+]

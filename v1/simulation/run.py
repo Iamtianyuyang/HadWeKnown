@@ -20,7 +20,9 @@ from v1.analysis.visualize import render_figures
 from v1.memory.inject import generate_regret, inject_future_memory
 from v1.memory.snapshot import load_snapshot, save_snapshot
 from v1.simulation.environment import HighSchoolEnvironment
+from v1.simulation.factor_graph import FactorGraph
 from v1.simulation.llm import OpenAICompatConfig, OpenAICompatibleLLM, RuleBasedLLM
+from v1.simulation.random_events import RandomEventPool
 from v1.teacher.interaction import build_teacher_interaction
 
 _ENV_VAR_PATTERN = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
@@ -183,6 +185,8 @@ def _build_agents(
     llm: Any,
     rng_seed: int | None = None,
     score_model: dict[str, Any] | None = None,
+    factor_graph: FactorGraph | None = None,
+    memory_dir: Path | None = None,
 ) -> list[StudentAgent]:
     cfgs = _load_agent_configs(config_dir)
     agents: list[StudentAgent] = []
@@ -196,6 +200,8 @@ def _build_agents(
                 llm=llm,
                 rng_seed=None if rng_seed is None else rng_seed + idx,
                 score_model=score_model,
+                factor_graph=factor_graph,
+                memory_dir=memory_dir,
             )
         )
     return agents
@@ -236,6 +242,7 @@ async def _run_timeline(
     llm_max_concurrency: int = 1,
     llm_enable_batch: bool = False,
     llm_batch_size: int = 4,
+    random_event_pool: RandomEventPool | None = None,
 ) -> dict[str, Any]:
     env = HighSchoolEnvironment(
         total_days=max(365, end_day + 1),
@@ -243,6 +250,7 @@ async def _run_timeline(
         rng_seed=rng_seed,
         environment_tuning=environment_tuning,
         score_model=score_model,
+        random_event_pool=random_event_pool,
     )
     rng = random.Random(rng_seed)
 
@@ -271,28 +279,43 @@ async def _run_timeline(
         for agent in agents:
             env.apply_rest_effects(agent.custom_data_pool, day, profile=agent.profile)
             recent_scores = [d["score"] for d in daily if d["agent_id"] == agent.id][-30:]
-            context = await env.get_context(agent.id, day=day, recent_scores=recent_scores, profile=agent.profile)
+            context = await env.get_context(
+                agent.id, day=day, recent_scores=recent_scores,
+                profile=agent.profile, agent_pool=agent.custom_data_pool,
+            )
             agent_contexts.append((agent, context))
 
-        # 批量或单独执行 LLM 请求
-        if llm_enable_batch and len(agent_contexts) > 1 and hasattr(agents[0].llm, 'acompletion_batch'):
-            # 批量模式：先收集所有 prompt，然后批量执行
-            decisions: list[str] = []
-            # 分批处理
-            for i in range(0, len(agent_contexts), llm_batch_size):
-                batch = agent_contexts[i:i + llm_batch_size]
-                prompts = []
-                # 为每个 agent 构建 prompt
-                for agent, context in batch:
-                    prompt = agent.study_block.build_prompt(context)
-                    prompts.append(prompt)
-                # 批量执行
-                batch_decisions = await agent.llm.acompletion_batch(prompts)
-                decisions.extend(batch_decisions)
+        # 批量模式：每10个学生一组发送请求
+        BATCH_SIZE = 10
+        day_results = []
+
+        # 分批处理
+        for batch_start in range(0, len(agent_contexts), BATCH_SIZE):
+            batch = agent_contexts[batch_start:batch_start + BATCH_SIZE]
+
+            # 构建批量 prompt
+            batch_prompts = []
+            for agent, context in batch:
+                prompt = agent.study_block.build_prompt(context)
+                batch_prompts.append(prompt)
+
+            # 逐个执行 LLM 请求（带间隔）
+            batch_decisions = []
+            for prompt in batch_prompts:
+                try:
+                    decision = await agent.llm.acompletion(prompt)
+                except Exception:
+                    decision = agent.study_block._fallback_decision(
+                        agent.profile, agent.custom_data_pool, context
+                    )
+                batch_decisions.append(decision)
+                # 请求间隔，避免触发限流
+                if request_interval_seconds > 0:
+                    await asyncio.sleep(request_interval_seconds)
+
             # 应用决策
-            day_results = []
-            for idx, (agent, context) in enumerate(agent_contexts):
-                decision = decisions[idx] if idx < len(decisions) else ""
+            for idx, (agent, context) in enumerate(batch):
+                decision = batch_decisions[idx] if idx < len(batch_decisions) else ""
                 agent.study_block.update_from_decision(decision, context)
                 exam_score = None
                 if exam_label is not None:
@@ -388,6 +411,9 @@ async def _run_timeline(
         for agent, row in day_results:
             daily.append(row)
             day_rows.append(row)
+
+            # 保存记忆到文件
+            agent.memory._save_to_file()
 
             if rng.random() < env.peer_interaction_probability and len(agents) > 1:
                 peer = rng.choice([a for a in agents if a.id != agent.id])
@@ -573,7 +599,14 @@ async def run_two_timelines(
         f"llm_batch={'enabled' if llm_enable_batch else 'disabled'}",
     )
 
-    agents = _build_agents(config_dir, llm=llm, rng_seed=resolved_seed, score_model=score_model)
+    factor_graph = FactorGraph()
+    random_event_pool = RandomEventPool()
+
+    # 创建记忆目录
+    memory_dir = output_dir / "memory"
+    memory_dir.mkdir(parents=True, exist_ok=True)
+
+    agents = _build_agents(config_dir, llm=llm, rng_seed=resolved_seed, score_model=score_model, factor_graph=factor_graph, memory_dir=memory_dir)
     _print_students_info(agents)
 
     snapshot_path = await save_snapshot(agents, tag="day_000_origin", base_dir=output_dir / "snapshots")
@@ -599,6 +632,7 @@ async def run_two_timelines(
             llm_max_concurrency=llm_max_concurrency,
             llm_enable_batch=llm_enable_batch,
             llm_batch_size=llm_batch_size,
+            random_event_pool=random_event_pool,
         )
 
     regrets: dict[str, dict[str, Any]] = {}
@@ -646,6 +680,7 @@ async def run_two_timelines(
             llm_max_concurrency=llm_max_concurrency,
             llm_enable_batch=llm_enable_batch,
             llm_batch_size=llm_batch_size,
+            random_event_pool=random_event_pool,
         )
 
     comparison = None

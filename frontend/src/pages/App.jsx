@@ -3,21 +3,24 @@ import { useEffect, useRef, useState } from 'react'
 import { Box } from '@mui/material'
 
 import { resultsApi, simulationApi } from '../api/client'
-import { FloatingReplayBar } from '../components/FloatingReplayBar'
 import { RunControlDrawer } from '../components/RunControlDrawer'
 import { TopNavBar } from '../components/TopNavBar'
 import { useMode } from '../hooks/useMode'
-import { useReplayCache } from '../hooks/useReplayCache'
 import { useSimulationWS } from '../hooks/useSimulationWS'
-import { OverviewPage } from './OverviewPage'
-import { ReplayPage } from './ReplayPage'
-import { TimelinePage } from './TimelinePage'
+import { getMode, toggleMode as toggleThemeMode } from '../theme'
+import { StoryPage } from './StoryPage'
 
 export function App() {
   const { mode, toggleMode } = useMode()
-  const [page, setPage] = useState('overview')
+  const [page, setPage] = useState('story')
+  const [themeMode, setThemeMode] = useState(getMode())
+
+  const handleToggleTheme = () => {
+    toggleThemeMode()
+    setThemeMode(getMode())
+  }
+
   const { dayData, connected, status: wsStatus, daySummary, events, dayCache } = useSimulationWS()
-  const replay = useReplayCache(dayCache, wsStatus)
 
   const [status, setStatus] = useState(null)
   const [compareData, setCompareData] = useState({ summary: {}, agents: [] })
@@ -53,10 +56,9 @@ export function App() {
     })
     const timer = setInterval(() => {
       refreshStatus()
-      if (page !== 'overview') refreshCompare()
     }, 3000)
     return () => clearInterval(timer)
-  }, [page])
+  }, [])
 
   // Auto-save when simulation completes
   const didAutoSaveRef = useRef(false)
@@ -117,14 +119,8 @@ export function App() {
     rng_seed: settings.rng_seed === '' ? undefined : Number(settings.rng_seed),
   }).then(() => refreshStatus())
 
-  const currentView = page === 'overview'
-    ? <OverviewPage dayData={dayData} daySummary={daySummary} events={events} status={status} compareData={compareData} onGoTimeline={() => setPage('timeline')} />
-    : page === 'timeline'
-      ? <TimelinePage compareData={compareData} onRefreshCompare={refreshCompare} />
-      : <ReplayPage mode={mode} />
-
   return (
-    <Box sx={{ bgcolor: '#fafaf8', minHeight: '100vh' }}>
+    <Box sx={{ bgcolor: 'var(--color-canvas, #fafaf8)', minHeight: '100vh' }}>
       <TopNavBar
         page={page}
         onChangePage={setPage}
@@ -133,6 +129,8 @@ export function App() {
         status={status}
         connected={connected}
         onOpenDrawer={() => setControlDrawerOpen(true)}
+        themeMode={themeMode}
+        onToggleTheme={handleToggleTheme}
       />
       <RunControlDrawer
         open={controlDrawerOpen}
@@ -155,17 +153,12 @@ export function App() {
         autoRunB={autoRunB}
         onToggleAutoRunB={() => setAutoRunB((v) => !v)}
       />
-      <Box sx={{ pb: 8 }}>
-        {currentView}
-      </Box>
-      <FloatingReplayBar
+      <StoryPage
+        dayData={dayData}
+        daySummary={daySummary}
+        events={events}
         status={status}
-        replayCache={dayCache}
-        onGoLive={replay.goLive}
-        reviewDay={replay.reviewDay}
-        setReviewDay={replay.setReviewDay}
-        availableDays={replay.availableDays}
-        isLive={replay.isLive}
+        compareData={compareData}
       />
     </Box>
   )

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import random
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Any
 
 from v1.blocks.study_block import StudyBlock, StudyBlockParams
 from v1.blocks.subject_manager import SubjectManager
 from v1.memory.episodic_memory import EpisodicMemory
+from v1.simulation.relationship import RelationshipManager
 
 
 class SimpleMemory:
@@ -40,6 +42,8 @@ class StudentAgent:
         params: StudentAgentParams | None = None,
         rng_seed: int | None = None,
         score_model: dict[str, Any] | None = None,
+        factor_graph: Any | None = None,
+        memory_dir: Path | None = None,
     ) -> None:
         self.id = agent_id
         self.name = name
@@ -48,6 +52,11 @@ class StudentAgent:
         self.initial_data_pool = dict(data_pool)
         self.custom_data_pool.setdefault("study_hours_base", float(data_pool.get("study_hours", 8)))
         self.memory = EpisodicMemory(window_size=30)
+
+        # 设置记忆文件路径
+        if memory_dir:
+            memory_file = memory_dir / f"{agent_id}_memory.md"
+            self.memory.set_memory_file(memory_file)
         subjects_data = self.custom_data_pool.get("subjects")
         if isinstance(subjects_data, dict) and all(
             isinstance(v, (int, float)) for v in subjects_data.values()
@@ -82,9 +91,21 @@ class StudentAgent:
             params=StudyBlockParams(),
             rng_seed=rng_seed,
             score_model=score_model,
+            factor_graph=factor_graph,
         )
 
+        # 关系管理器（稍后初始化）
+        self.relationship_manager: RelationshipManager | None = None
+
     async def run(self, context: str) -> str:
+        # 应用关系效果到状态
+        if self.relationship_manager:
+            rel_effects = self.relationship_manager.get_relationship_effects()
+            pool = self.custom_data_pool
+            for key, delta in rel_effects.items():
+                if key in pool:
+                    pool[key] = max(0.05, min(0.95, float(pool[key]) + delta))
+
         decision = await self.study_block.forward(context)
         pool = self.custom_data_pool
         pool["score"] = self.subject_manager.total_score()

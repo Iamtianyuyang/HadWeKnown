@@ -1,0 +1,79 @@
+# LLM 提供商配置
+# 每个提供商定义默认的 base_url 和可用模型列表
+# 前端 ApiKeyDialog 使用此配置生成提供商选择列表
+
+providers:
+  deepseek:
+    name: DeepSeek
+    base_url: "https://api.deepseek.com/v1"
+    models:
+      - deepseek-chat
+      - deepseek-reasoner
+    description: "DeepSeek - 性价比之王"
+
+  zhipu:
+    name: 智谱 (GLM)
+    base_url: "https://open.bigmodel.cn/api/paas/v4"
+    models:
+      - glm-4-plus
+      - glm-4-flash
+      - glm-4-air
+    description: "智谱AI - 国产大模型"
+
+  moonshot:
+    name: 月之暗面 (Kimi)
+    base_url: "https://api.moonshot.cn/v1"
+    models:
+      - moonshot-v1-128k
+      - moonshot-v1-32k
+      - moonshot-v1-8k
+    description: "Kimi - 超长上下文"
+
+  qwen:
+    name: 通义千问 (Qwen)
+    base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    models:
+      - qwen-max
+      - qwen-plus
+      - qwen-turbo
+    description: "阿里云 - 通义千问"
+
+  baidu:
+    name: 百度文心 (ERNIE)
+    base_url: "https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop"
+    models:
+      - ernie-4.0-turbo
+      - ernie-4.0
+      - ernie-3.5
+    description: "百度 - 文心一言"
+
+  spark:
+    name: 讯飞星火
+    base_url: "https://spark-api-open.xf-yun.com/v1"
+    models:
+      - generalv3.5
+      - generalv3
+    description: "科大讯飞 - 星火认知"
+
+  siliconflow:
+    name: SiliconFlow (硅基流动)
+    base_url: "https://api.siliconflow.cn/v1"
+    models:
+      - deepseek-ai/DeepSeek-V3
+      - deepseek-ai/DeepSeek-R1
+      - Qwen/Qwen3-235B-A22B
+    description: "硅基流动 - 模型聚合平台"
+
+  openai:
+    name: OpenAI
+    base_url: "https://api.openai.com/v1"
+    models:
+      - gpt-4o
+      - gpt-4o-mini
+    description: "OpenAI - GPT 系列"
+
+  custom:
+    name: 自定义 (OpenAI 兼容)
+    base_url: ""
+    models: []
+    description: "任何 OpenAI 兼容的 API"

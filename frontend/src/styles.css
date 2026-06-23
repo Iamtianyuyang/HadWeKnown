@@ -1,18 +1,24 @@
 :root {
   --font-sans: "IBM Plex Sans", "Noto Sans SC", sans-serif;
-  --color-background-primary: #ffffff;
-  --color-background-secondary: #f7f8fa;
-  --color-background-tertiary: #f2f4f7;
-  --color-border-secondary: #d0d5dd;
-  --color-border-tertiary: #e4e7ec;
-  --color-text-primary: #1d2939;
-  --color-text-secondary: #667085;
+  --color-background-primary: var(--color-surface, #ffffff);
+  --color-background-secondary: var(--color-surface-muted, #f7f8fa);
+  --color-background-tertiary: var(--color-canvas, #f2f4f7);
+  --color-border-secondary: var(--color-border, #d0d5dd);
+  --color-border-tertiary: var(--color-border-light, #e4e7ec);
+  --color-text-primary: var(--color-text, #1d2939);
+  --color-text-secondary: var(--color-text-secondary, #667085);
   --border-radius-md: 8px;
   --border-radius-lg: 12px;
   --btn-height: 34px;
   --btn-height-sm: 30px;
   --btn-shadow: 0 6px 16px rgba(15, 23, 42, 0.14);
   --btn-shadow-soft: 0 4px 10px rgba(15, 23, 42, 0.1);
+}
+
+/* Dark mode overrides */
+[data-theme="dark"] {
+  --btn-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
+  --btn-shadow-soft: 0 4px 10px rgba(0, 0, 0, 0.2);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }

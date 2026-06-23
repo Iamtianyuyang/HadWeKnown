@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 import random
+from typing import Any
 
 from v1.blocks.exam_events import ExamEvents
+from v1.simulation.random_events import RandomEventPool
 
 
 class HighSchoolEnvironment:
@@ -39,6 +41,7 @@ class HighSchoolEnvironment:
         rng_seed: int | None = None,
         environment_tuning: dict | None = None,
         score_model: dict | None = None,
+        random_event_pool: RandomEventPool | None = None,
     ) -> None:
         self.total_days = total_days
         self.current_day = 0
@@ -53,6 +56,7 @@ class HighSchoolEnvironment:
         self.score_model = score_model or {}
         self.exam_events = ExamEvents(rng_seed=rng_seed)
         self.current_day_events: list[str] = []  # 存储当天的所有事件
+        self._random_event_pool = random_event_pool
 
     async def get_context(
         self,
@@ -60,10 +64,11 @@ class HighSchoolEnvironment:
         day: int | None = None,
         recent_scores: list[float] | None = None,
         profile: dict | None = None,
+        agent_pool: dict[str, Any] | None = None,
     ) -> str:
         actual_day = self.current_day if day is None else day
         calendar_day = self.start_date + timedelta(days=actual_day)
-        events = self._get_events(actual_day, recent_scores=recent_scores, profile=profile)
+        events = self._get_events(actual_day, recent_scores=recent_scores, profile=profile, agent_pool=agent_pool)
         weekday = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][calendar_day.weekday()]
         rest_type = self.get_rest_type(actual_day)
         rest_hint = f" 今日节奏：{rest_type}。" if rest_type != "正常上课日" else ""
@@ -73,11 +78,27 @@ class HighSchoolEnvironment:
         )
         return base + (" " + " ".join(events) if events else "")
 
-    def _get_events(self, day: int, recent_scores: list[float] | None = None, profile: dict | None = None) -> list[str]:
+    def _get_events(self, day: int, recent_scores: list[float] | None = None, profile: dict | None = None, agent_pool: dict[str, Any] | None = None) -> list[str]:
         events: list[str] = []
         key_event = self.KEY_EVENTS.get(day)
         if key_event:
             events.append(key_event)
+
+        # 从随机事件池抽取事件
+        if self._random_event_pool and agent_pool:
+            state = {
+                "anxiety": float(agent_pool.get("anxiety_level", 0.5)),
+                "mood": float(agent_pool.get("mood", 0.5)),
+                "sleep": float(agent_pool.get("sleep_hours", 6.5)),
+                "fatigue": float(agent_pool.get("fatigue", 0.35)),
+                "social": float(((profile or {}).get("personality", {}) or {}).get("social", 0.5)),
+                "score_trend": float(agent_pool.get("_score_trend", 0)),
+            }
+            days_until_exam = max(0, self.total_days - day)
+            triggered = self._random_event_pool.roll_events(state, self._rng, day, days_until_exam)
+            for event in triggered:
+                events.append(event.template)
+                self._random_event_pool.apply_event_effects(event, agent_pool)
         if day > 0 and self.monthly_exam_interval_days > 0 and day % self.monthly_exam_interval_days == 0:
             if not any("月考" in e for e in events):
                 events.append("【月考】按配置触发的月度考试节点。")

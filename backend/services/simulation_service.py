@@ -238,6 +238,14 @@ class SimulationService:
             rows = rows[-limit:]
         return rows
 
+    def get_relationships(self) -> dict[str, Any]:
+        """获取所有学生的关系数据"""
+        relationships = {}
+        for agent in self.agents:
+            if hasattr(agent, 'relationship_manager') and agent.relationship_manager:
+                relationships[agent.id] = agent.relationship_manager.to_dict()
+        return relationships
+
     def compute_day_summary(
         self,
         agents_data: list[dict[str, Any]],
@@ -686,9 +694,11 @@ class SimulationService:
         )
 
     def _build_agents(self, cfg: dict[str, Any], rng_seed: int | None) -> list[StudentAgent]:
+        from v1.simulation.factor_graph import FactorGraph
         llm = _build_llm(cfg)
         agent_cfgs = self.load_agents(self.config_dir / "agents")
         score_model = cfg.get("score_model", {}) or {}
+        factor_graph = FactorGraph()
         agents: list[StudentAgent] = []
         for idx, a in enumerate(agent_cfgs):
             agents.append(
@@ -700,6 +710,7 @@ class SimulationService:
                     llm=llm,
                     rng_seed=None if rng_seed is None else rng_seed + idx,
                     score_model=score_model,
+                    factor_graph=factor_graph,
                 )
             )
         self.llm = llm
@@ -1163,6 +1174,7 @@ class SimulationService:
             },
             "llm_request": {
                 "request_type": llm_cfg.get("request_type"),
+                "api_key": llm_cfg.get("api_key"),
                 "base_url": llm_cfg.get("base_url"),
                 "model": llm_cfg.get("model"),
                 "temperature": llm_cfg.get("temperature"),
@@ -1253,6 +1265,7 @@ class SimulationService:
         if self.runtime is None:
             raise RuntimeError("runtime not initialized")
 
+        from v1.simulation.random_events import RandomEventPool
         cfg = _load_simulation_config(self.config_dir)
         env = HighSchoolEnvironment(
             total_days=max(365, end_day + 1),
@@ -1260,6 +1273,7 @@ class SimulationService:
             rng_seed=self.runtime.rng_seed,
             environment_tuning=cfg.get("environment_tuning", {}) or {},
             score_model=cfg.get("score_model", {}) or {},
+            random_event_pool=RandomEventPool(),
         )
         rng = random.Random(self.runtime.rng_seed)
         daily: list[dict[str, Any]] = []
@@ -1315,7 +1329,10 @@ class SimulationService:
             for agent in self.agents:
                 env.apply_rest_effects(agent.custom_data_pool, day, profile=agent.profile)
                 recent_scores = [d["score"] for d in daily if d["agent_id"] == agent.id][-30:]
-                context = await env.get_context(agent.id, day=day, recent_scores=recent_scores, profile=agent.profile)
+                context = await env.get_context(
+                    agent.id, day=day, recent_scores=recent_scores,
+                    profile=agent.profile, agent_pool=agent.custom_data_pool,
+                )
                 agent_contexts.append((agent, context))
 
             # 批量或单独执行 LLM 请求

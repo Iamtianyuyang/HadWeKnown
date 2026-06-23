@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from dataclasses import dataclass, field
 from collections import Counter
 
@@ -71,6 +73,77 @@ class EpisodicMemory:
         )
         self._buffer_for_compression: list[MemoryEntry] = []
         self._last_trajectory_day: int = -999
+        self._memory_file: Path | None = None
+        self._decay_factor: float = 0.95  # 每天记忆权重衰减 5%
+
+    def set_memory_file(self, path: Path) -> None:
+        """设置 memory.md 文件路径"""
+        self._memory_file = path
+        if path.exists():
+            self._load_from_file()
+
+    def _load_from_file(self) -> None:
+        """从 memory.md 加载记忆"""
+        if not self._memory_file or not self._memory_file.exists():
+            return
+        try:
+            content = self._memory_file.read_text(encoding="utf-8")
+            # 解析 markdown 格式的记忆
+            lines = content.strip().split("\n")
+            current_day = None
+            for line in lines:
+                if line.startswith("## Day "):
+                    try:
+                        current_day = int(line.replace("## Day ", "").strip())
+                    except ValueError:
+                        pass
+                elif line.startswith("- ") and current_day is not None:
+                    # 解析记忆条目
+                    entry_text = line[2:].strip()
+                    if entry_text:
+                        # 创建简化的记忆条目
+                        entry = MemoryEntry(
+                            day=current_day,
+                            decision=entry_text,
+                            context="",
+                            mood=0.5,
+                            anxiety=0.5,
+                            score=0.0,
+                            subject_deltas={},
+                            event_tags=[],
+                            emotional_valence=0.0,
+                        )
+                        self.window.append(entry)
+        except Exception:
+            pass
+
+    def _save_to_file(self) -> None:
+        """保存记忆到 memory.md"""
+        if not self._memory_file:
+            return
+        try:
+            self._memory_file.parent.mkdir(parents=True, exist_ok=True)
+            lines = ["# 学生记忆\n"]
+
+            # 保存最近的记忆（带衰减权重）
+            recent = self.get_recent(20)
+            for entry in recent:
+                days_ago = entry.day
+                weight = self._decay_factor ** days_ago
+                if weight < 0.1:  # 权重太低的记忆不保存
+                    continue
+                lines.append(f"## Day {entry.day}")
+                lines.append(f"- {entry.decision}")
+
+            # 保存摘要
+            if self.archive:
+                lines.append("\n## 历史摘要")
+                for summary in self.archive[-3:]:  # 只保存最近3个摘要
+                    lines.append(f"- {summary.summary_text}")
+
+            self._memory_file.write_text("\n".join(lines), encoding="utf-8")
+        except Exception:
+            pass
 
     def add_entry(self, entry: MemoryEntry) -> None:
         self.window.append(entry)
@@ -167,22 +240,38 @@ class EpisodicMemory:
     def get_anxiety_peaks(self) -> list[AnxietyPeak]:
         return self.emotional_index.anxiety_peaks
 
-    def build_context_for_prompt(self, current_context: str = "") -> str:
+    def build_context_for_prompt(self, current_context: str = "", current_day: int = 0) -> str:
+        """构建用于 LLM prompt 的记忆上下文（带衰减权重）"""
         parts: list[str] = []
-        recent = self.get_recent(5)
+
+        # 最近的记忆（带衰减权重标注）
+        recent = self.get_recent(10)
         if recent:
             lines = []
             for e in recent:
-                lines.append(f"Day{e.day}: {e.decision} (心情{e.mood:.1f},焦虑{e.anxiety:.1f})")
-            parts.append("近期记忆：" + "; ".join(lines))
+                days_ago = current_day - e.day if current_day > e.day else 0
+                weight = self._decay_factor ** days_ago
+                if weight < 0.3:  # 权重太低的记忆不加入 prompt
+                    continue
+                # 用自然语言描述记忆，不暴露数值
+                mood_desc = "心情好" if e.mood > 0.7 else ("心情一般" if e.mood > 0.4 else "心情差")
+                anxiety_desc = "很焦虑" if e.anxiety > 0.7 else ("有点焦虑" if e.anxiety > 0.4 else "比较平静")
+                lines.append(f"Day{e.day}: {e.decision}（{mood_desc}，{anxiety_desc}）")
+            if lines:
+                parts.append("近期记忆：" + "; ".join(lines))
+
+        # 历史摘要
         if self.archive:
             relevant = self.search_archive(current_context.split() if current_context else [])
             for s in relevant:
                 parts.append(f"历史摘要：{s.summary_text}")
+
+        # 情绪趋势
         trend = self.get_mood_trend()
         if trend:
             vals = [f"第{t.day}天:{t.value:.1f}" for t in trend]
             parts.append("情绪趋势：" + "→".join(vals))
+
         return "\n".join(parts)
 
     async def add_message(self, **kwargs) -> None:

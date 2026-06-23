@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from v1.teacher.interaction import clamp_soft_state_delta
+from v1.simulation.state_interactions import StateInteractionSystem
 
 
 @dataclass
@@ -24,12 +25,87 @@ class StudyBlock:
         params: StudyBlockParams | None = None,
         rng_seed: int | None = None,
         score_model: dict[str, Any] | None = None,
+        factor_graph: Any | None = None,
     ) -> None:
         self.llm = llm
         self.agent = agent
         self.params = params or StudyBlockParams()
         self._rng = random.Random(rng_seed)
         self._score_model = score_model or {}
+        self._factor_graph = factor_graph
+        self._state_interactions = StateInteractionSystem()
+
+    def _build_state_snapshot(self, pool: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
+        """构建因子关系图所需的状态快照。"""
+        personality = profile.get("personality", {})
+        # 计算成绩趋势（最近几天的变化）
+        score_history = pool.get("_score_history", [])
+        score_trend = 0.0
+        if len(score_history) >= 3:
+            recent = score_history[-3:]
+            score_trend = recent[-1] - recent[0]
+
+        # 计算考试临近度
+        day = int(pool.get("day", 0))
+        days_until = max(0, self.params.days_until_gaokao - day)
+        exam_proximity = max(0, 1.0 - days_until / 365.0)
+
+        return {
+            "anxiety": float(pool.get("anxiety_level", 0.5)),
+            "sleep": float(pool.get("sleep_hours", 6.5)),
+            "mood": float(pool.get("mood", 0.5)),
+            "fatigue": float(pool.get("fatigue", 0.35)),
+            "motivation": float(pool.get("motivation", 0.6)),
+            "confidence": float(pool.get("confidence", 0.55)),
+            "social": float(personality.get("social", 0.5)),
+            "resilience": float(personality.get("resilience", 0.5)),
+            "discipline": float(personality.get("discipline", 0.5)),
+            "score_trend": score_trend,
+            "exam_proximity": exam_proximity,
+        }
+
+    def _apply_factor_graph(
+        self,
+        pool: dict[str, Any],
+        profile: dict[str, Any],
+    ) -> list[str]:
+        """应用因子关系图的影响，返回激活的关系描述。"""
+        if self._factor_graph is None:
+            return []
+
+        state = self._build_state_snapshot(pool, profile)
+        influences = self._factor_graph.compute_influences(state)
+
+        # 应用影响到 pool
+        for factor, delta in influences.items():
+            if factor == "sleep":
+                current = float(pool.get("sleep_hours", 6.5))
+                pool["sleep_hours"] = max(4.5, min(8.5, current + delta))
+            elif factor == "score":
+                # score 影响记录为趋势，不直接改分数（由 daily_update 处理）
+                pass
+            elif factor == "mood":
+                current = float(pool.get("mood", 0.5))
+                pool["mood"] = max(0.2, min(0.95, current + delta))
+            elif factor == "anxiety":
+                current = float(pool.get("anxiety_level", 0.5))
+                pool["anxiety_level"] = max(0.05, min(0.95, current + delta))
+            elif factor == "fatigue":
+                current = float(pool.get("fatigue", 0.35))
+                pool["fatigue"] = max(0.0, min(0.95, current + delta))
+            elif factor == "motivation":
+                current = float(pool.get("motivation", 0.6))
+                pool["motivation"] = max(0.1, min(0.95, current + delta))
+            elif factor == "confidence":
+                current = float(pool.get("confidence", 0.55))
+                pool["confidence"] = max(0.1, min(0.95, current + delta))
+
+        # 记录成绩历史（用于计算趋势）
+        score_history = pool.get("_score_history", [])
+        score_history.append(float(pool.get("score", 500)))
+        pool["_score_history"] = score_history[-10:]  # 保留最近10天
+
+        return self._factor_graph.get_active_relationships(state)
 
     def build_prompt(self, context: str) -> str:
         """构建 LLM prompt（用于批量请求）。"""
@@ -56,7 +132,8 @@ class StudyBlock:
 
         mem_section = ""
         if hasattr(self.agent, 'memory') and hasattr(self.agent.memory, 'build_context_for_prompt'):
-            mem_context = self.agent.memory.build_context_for_prompt(context)
+            current_day = int(pool.get('day', 0))
+            mem_context = self.agent.memory.build_context_for_prompt(context, current_day)
             if mem_context:
                 mem_section = f"\n{mem_context}\n"
 
@@ -68,38 +145,103 @@ class StudyBlock:
                 lines.append(f"- {event.get('teacher_role', '老师')}（{event.get('scope', 'individual')}）: {event.get('message', '')}")
             teacher_section = "\n最近老师互动：\n" + "\n".join(lines) + "\n"
 
+        # 因子关系上下文
+        relationship_section = ""
+        if self._factor_graph is not None:
+            state = self._build_state_snapshot(pool, profile)
+            active_rels = self._factor_graph.get_active_relationships(state)
+            if active_rels:
+                relationship_section = "\n当前身心状态联动：\n" + "\n".join(f"- {r}" for r in active_rels) + "\n"
+
+        # 状态联动上下文
+        interaction_section = ""
+        active_interactions = pool.get("_active_interactions", [])
+        if active_interactions:
+            interaction_section = "\n当前状态联动：\n" + "\n".join(f"- {r}" for r in active_interactions) + "\n"
+
+        # 人际关系上下文
+        relationship_context = ""
+        if hasattr(self.agent, 'relationship_manager') and self.agent.relationship_manager:
+            relationship_context = self.agent.relationship_manager.get_relationship_context()
+            if relationship_context:
+                relationship_context = f"\n{relationship_context}\n"
+
+        # 将数值指标转换为自然语言描述
+        def _mood_desc(val):
+            if val >= 0.8: return "心情很好"
+            if val >= 0.6: return "心情还不错"
+            if val >= 0.4: return "心情一般"
+            if val >= 0.2: return "心情不太好"
+            return "心情很低落"
+
+        def _anxiety_desc(val):
+            if val >= 0.8: return "非常焦虑"
+            if val >= 0.6: return "有点焦虑"
+            if val >= 0.4: return "比较平静"
+            if val >= 0.2: return "很放松"
+            return "完全没有压力"
+
+        def _sleep_desc(val):
+            if val >= 8: return "睡得很充足"
+            if val >= 7: return "睡得还不错"
+            if val >= 6: return "睡得一般"
+            if val >= 5: return "没怎么睡好"
+            return "严重失眠"
+
+        def _fatigue_desc(val):
+            if val >= 0.8: return "累得不行"
+            if val >= 0.6: return "有点疲惫"
+            if val >= 0.4: return "精力还行"
+            if val >= 0.2: return "精力充沛"
+            return "满血复活"
+
+        mood_text = _mood_desc(float(pool.get('mood', 0.5)))
+        anxiety_text = _anxiety_desc(float(pool.get('anxiety_level', 0.5)))
+        sleep_text = _sleep_desc(float(pool.get('sleep_hours', 6.5)))
+        fatigue_text = _fatigue_desc(float(pool.get('fatigue', 0.35)))
+
+        # 性格描述
+        anxiety_p = float(personality.get('anxiety', 0.5))
+        social_p = float(personality.get('social', 0.5))
+        discipline_p = float(personality.get('discipline', 0.5))
+        personality_desc = []
+        if anxiety_p > 0.6: personality_desc.append("容易紧张")
+        elif anxiety_p < 0.4: personality_desc.append("心态平稳")
+        if social_p > 0.6: personality_desc.append("外向好动")
+        elif social_p < 0.4: personality_desc.append("内向安静")
+        if discipline_p > 0.6: personality_desc.append("自律性强")
+        elif discipline_p < 0.4: personality_desc.append("比较随性")
+        personality_text = "、".join(personality_desc) if personality_desc else "普通学生"
+
         return (
             f"你是{profile['name']}，{profile.get('background', '')}。\n"
             f"你的目标：{profile.get('goal', '')}\n"
             f"你的核心矛盾：{profile.get('core_conflict', '')}\n"
-            f"你的性格参数（0-1）：anxiety={personality.get('anxiety', 0.5)}, social={personality.get('social', 0.5)}, discipline={personality.get('discipline', 0.5)}\n"
+            f"你的性格特点：{personality_text}\n"
             f"{future_section}\n"
             f"当前状态：\n"
             f"- 距高考还有 {self.params.days_until_gaokao - int(pool['day'])} 天\n"
-            f"- 当前成绩：{pool['score']:.1f} 分\n"
-            f"- 今日情绪：{pool['mood']:.2f}\n"
-            f"- 焦虑水平：{pool['anxiety_level']:.2f}\n"
-            f"- 昨夜睡眠：{pool['sleep_hours']:.1f} 小时\n"
-            f"- 今日计划学习时长：{pool['study_hours']} 小时\n"
+            f"- 当前成绩：{pool['score']:.0f} 分\n"
+            f"- 心情：{_mood_desc(float(pool.get('mood', 0.5)))}\n"
+            f"- 状态：{_anxiety_desc(float(pool.get('anxiety_level', 0.5)))}，{_sleep_desc(float(pool.get('sleep_hours', 6.5)))}，{_fatigue_desc(float(pool.get('fatigue', 0.35)))}\n"
             f"{subject_section}\n"
             f"{mem_section}"
             f"{teacher_section}"
+            f"{relationship_section}"
+            f"{interaction_section}"
+            f"{relationship_context}"
             f"今日情况：{context}\n"
             f"【重要指令】\n"
             f"1. 直接输出你的回答，不要任何思考过程或分析；\n"
-            f"2. 必须是第一人称；\n"
-            f"3. 必须体现你的核心矛盾和至少一个性格参数；\n"
+            f"2. 必须是第一人称，像在写日记或跟朋友聊天；\n"
+            f"3. 必须体现你的核心矛盾和性格特点，让回答有个人特色；\n"
             f"4. 不能使用泛化模板句（如'优先修正薄弱科目，减少内耗'）；\n"
-            f"5. 给出一个今天可执行的具体动作（可以是学习、课堂小动作、娱乐放松等）；\n"
-            f"   可选的动作类型：\n"
-            f"   - 学习类：复盘错题、专项练习、整理笔记、刷题、请教同学、抄作业、对答案、问同学作业、去老师办公室问题、抄笔记、借笔记、参加补习班、考前突击复习、通宵复习\n"
-            f"   - 课堂类：发呆走神、传纸条、课上睡觉、偷偷看小说、戴耳机听音乐、课间趴桌子睡觉、偷偷吃零食、写便利贴、偷偷带手机、撕书、摔东西、哭、转笔、打瞌睡、偷看手机、吃零食、传纸条、照镜子、修指甲\n"
-            f"   - 课间类：课间操、跑操、打球、运动、食堂排队时背书、午休时间打球、晚自习偷看课外书、课间聊天、上厕所、去小卖部、趴桌子休息、和同桌聊天、借修正液、去办公室交作业\n"
-            f"   - 娱乐类：玩手机游戏、看电影、和朋友聚餐、周末逛街、刷视频、追剧、看小说、听音乐、吃泡面、喝奶茶、吃零食、聊八卦、聊明星、讨论游戏\n"
-            f"   - 迷信类：考试前拜神、求好运、转发锦鲤、穿幸运色衣服、带护身符、考前不洗头\n"
-            f"   - 休息类：补觉睡觉、校园散步、听听音乐、什么也不做、趴桌子休息、发呆、看窗外、发白日梦\n"
-            f"   - 状态类：困倦、饥饿、生病、头晕、肚子疼、来例假、感冒、发烧、牙疼\n"
-            f"6. 80字以内。"
+            f"5. 严格禁止：回答中不能出现任何数字（包括小数、百分比、分数值）；\n"
+            f"6. 严格禁止：不能说'焦虑指数'、'情绪值'、'信心分数'、'压力值'等任何带数字的表述；\n"
+            f"7. 用自然的内心独白表达感受，比如'有点烦'、'状态不错'、'提不起劲'、'心里慌'；\n"
+            f"8. 给出一个今天可执行的具体动作，要具体到做什么、怎么做；\n"
+            f"9. 可以表达矛盾心理（比如'想学又想玩'）、犹豫不决、突然的想法等真实心理；\n"
+            f"10. 80字以内。"
         )
 
     def update_from_decision(self, decision: str, context: str) -> str:
@@ -133,6 +275,36 @@ class StudyBlock:
         pool["mood"] = max(0.2, min(0.95, mood))
         pool["anxiety_level"] = max(0.05, min(0.95, float(pool["anxiety_level"]) + self._anxiety_delta(decision, context)))
         pool["sleep_hours"] = max(4.5, min(8.5, float(pool["sleep_hours"]) + self._sleep_delta(pool, context)))
+
+        # 应用状态联动系统
+        state_snapshot = self._build_state_snapshot(pool, profile)
+        interaction_effects = self._state_interactions.compute_interactions(state_snapshot)
+
+        # 应用联动影响
+        for target, delta in interaction_effects.items():
+            if target == "sleep":
+                pool["sleep_hours"] = max(4.5, min(8.5, float(pool.get("sleep_hours", 6.5)) + delta))
+            elif target == "mood":
+                pool["mood"] = max(0.2, min(0.95, float(pool.get("mood", 0.5)) + delta))
+            elif target == "anxiety":
+                pool["anxiety_level"] = max(0.05, min(0.95, float(pool.get("anxiety_level", 0.5)) + delta))
+            elif target == "fatigue":
+                pool["fatigue"] = max(0.0, min(0.95, float(pool.get("fatigue", 0.3)) + delta))
+            elif target == "motivation":
+                pool["motivation"] = max(0.1, min(0.95, float(pool.get("motivation", 0.6)) + delta))
+            elif target == "score":
+                # 分数影响记录为趋势，不直接改分数
+                pass
+
+        # 记录激活的联动规则
+        active_rules = self._state_interactions.get_active_rules(state_snapshot)
+        if active_rules:
+            pool["_active_interactions"] = active_rules
+
+        # 应用因子关系图的联动影响
+        active_relationships = self._apply_factor_graph(pool, profile)
+        if active_relationships:
+            pool["_active_relationships"] = active_relationships
         score_min = float(self._score_model.get("score_min", 200.0))
         score_max = float(self._score_model.get("score_max", 750.0))
         pool["score"] = max(score_min, min(score_max, float(pool["score"]) + self._score_delta(pool, decision)))

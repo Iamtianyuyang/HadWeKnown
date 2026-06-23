@@ -113,6 +113,9 @@ class SpeedRequest(BaseModel):
 
 class LLMConfigRequest(BaseModel):
     request_type: Optional[str] = None
+    api_key: Optional[str] = None
+    base_url: Optional[str] = None
+    model: Optional[str] = None
     temperature: Optional[float] = None
     max_tokens: Optional[int] = None
     timeout_seconds: Optional[int] = None

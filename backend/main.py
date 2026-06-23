@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.routers import agents, results, simulation
+from backend.routers import agents, results, scenarios, simulation
 from backend.ws.manager import manager
 
 app = FastAPI(title="Had We Known API")
@@ -19,6 +19,7 @@ app.add_middleware(
 app.include_router(simulation.router, prefix="/simulation", tags=["simulation"])
 app.include_router(agents.router, prefix="/agents", tags=["agents"])
 app.include_router(results.router, prefix="/results", tags=["results"])
+app.include_router(scenarios.router, prefix="/scenarios", tags=["scenarios"])
 
 
 @app.get("/")

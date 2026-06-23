@@ -1,48 +1,181 @@
-import { AppBar, Box, Button, FormControlLabel, Switch, Toolbar, Typography } from '@mui/material'
+import { useState } from 'react'
 
-export function TopNavBar({ page, onChangePage, mode, onToggleMode, status, connected, onOpenDrawer }) {
-  const tabs = [
-    { key: 'overview', label: '概览' },
-    { key: 'timeline', label: '时间线' },
-    { key: 'replay', label: '回放' },
-  ]
+import { AppBar, Box, Chip, IconButton, Toolbar, Tooltip, Typography } from '@mui/material'
+import { Gear, Key, Moon, Sun, BookOpen } from '@phosphor-icons/react'
+
+import { ApiKeyDialog } from './ApiKeyDialog'
+
+/**
+ * 响应式导航栏
+ *
+ * 使用 MUI AppBar + Toolbar，自动处理不同分辨率的布局。
+ */
+export function TopNavBar({ mode, onToggleMode, status, connected, onOpenDrawer, themeMode, onToggleTheme }) {
+  const [apiKeyOpen, setApiKeyOpen] = useState(false)
+
   const isRunning = status?.status === 'running'
   const isDoneA = status?.status === 'done_a'
   const isDoneAll = status?.status === 'done'
 
+  const statusLabel = isRunning
+    ? `TL ${status?.timeline || '-'}`
+    : isDoneAll
+      ? 'A/B ✓'
+      : isDoneA
+        ? 'A ✓'
+        : '就绪'
+
   return (
-    <AppBar position="sticky" elevation={0} sx={{ bgcolor: '#fafaf8', borderBottom: '1px solid #e8e5e0', color: '#1a1a1a' }}>
-      <Toolbar sx={{ gap: 2, minHeight: 56 }}>
-        <Typography variant="h6" sx={{ fontWeight: 700, color: '#1a1a1a', mr: 2 }}>Had We Known</Typography>
-
-        <Box sx={{ display: 'flex', gap: 1, flex: 1, justifyContent: 'center' }}>
-          {tabs.map((t) => (
-            <Button key={t.key} onClick={() => onChangePage(t.key)} sx={{
-              borderRadius: 999, px: 2.5, py: 0.6, textTransform: 'none', fontWeight: 600,
-              bgcolor: page === t.key ? '#1a1a1a' : 'transparent',
-              color: page === t.key ? '#fff' : '#6b645c',
-              '&:hover': { bgcolor: page === t.key ? '#1a1a1a' : '#f0efec' },
-            }}>{t.label}</Button>
-          ))}
-        </Box>
-
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <FormControlLabel control={<Switch checked={mode === 'professional'} onChange={onToggleMode} size="small" />}
-            label={mode === 'professional' ? '专业' : '简化'} sx={{ mr: 1 }} />
-          <Button variant="contained" size="small" onClick={onOpenDrawer}>打开控制台</Button>
-          <Box sx={{ px: 1.2, py: 0.4, borderRadius: 999, fontSize: 12, fontWeight: 600,
-            bgcolor: isRunning ? '#e8f5e9' : isDoneAll || isDoneA ? '#e3f2fd' : '#f5f5f5',
-            color: isRunning ? '#2e7d32' : isDoneAll || isDoneA ? '#1565c0' : '#616161' }}>
-            {isRunning ? `Timeline ${status?.timeline || '-'} · 运行中`
-              : isDoneAll ? 'A/B 已完成' : isDoneA ? 'A 完成，待回溯' : '未启动'}
+    <>
+      <AppBar
+        position="sticky"
+        elevation={0}
+        sx={{
+          bgcolor: themeMode === 'dark' ? 'rgba(18, 18, 24, 0.95)' : 'rgba(255, 255, 255, 0.95)',
+          backdropFilter: 'blur(12px)',
+          borderBottom: '1px solid var(--color-border)',
+          color: 'var(--color-text)',
+        }}
+      >
+        <Toolbar
+          sx={{
+            gap: 1.5,
+            minHeight: { xs: 52, md: 56 },
+            px: { xs: 1.5, md: 2.5 },
+            maxWidth: 1400,
+            width: '100%',
+            mx: 'auto',
+          }}
+        >
+          {/* Logo */}
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1,
+              flexShrink: 0,
+              cursor: 'pointer',
+            }}
+          >
+            <Box
+              sx={{
+                width: 32,
+                height: 32,
+                borderRadius: 'var(--radius-md)',
+                background: 'linear-gradient(135deg, var(--color-accent, #e85d3a), var(--color-timeline-a, #5c7cfa))',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Typography sx={{ fontSize: 16, fontWeight: 800, color: '#fff', lineHeight: 1 }}>
+                H
+              </Typography>
+            </Box>
+            <Typography
+              sx={{
+                fontWeight: 700,
+                fontSize: 15,
+                color: 'var(--color-text)',
+                display: { xs: 'none', sm: 'block' },
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Had We Known
+            </Typography>
           </Box>
-          <Box sx={{ px: 1, py: 0.3, borderRadius: 999, fontSize: 11,
-            bgcolor: connected ? '#e8f5e9' : '#ffebee',
-            color: connected ? '#2e7d32' : '#c62828' }}>
-            {connected ? 'WS' : '断'}
+
+          {/* 当前页面 */}
+          <Chip
+            icon={<BookOpen size={14} />}
+            label="学生成长故事"
+            size="small"
+            sx={{
+              bgcolor: 'var(--color-accent-light)',
+              color: 'var(--color-accent)',
+              fontWeight: 600,
+              '& .MuiChip-icon': { color: 'var(--color-accent)' },
+            }}
+          />
+
+          {/* 弹性空间 */}
+          <Box sx={{ flex: 1 }} />
+
+          {/* 状态 */}
+          <Chip
+            label={statusLabel}
+            size="small"
+            sx={{
+              fontWeight: 600,
+              bgcolor: isRunning
+                ? 'var(--color-success-light)'
+                : isDoneAll || isDoneA
+                  ? 'var(--color-info-light)'
+                  : 'var(--color-surface-muted)',
+              color: isRunning
+                ? 'var(--color-success)'
+                : isDoneAll || isDoneA
+                  ? 'var(--color-info)'
+                  : 'var(--color-text-muted)',
+            }}
+          />
+
+          {/* 连接状态 */}
+          <Tooltip title={connected ? 'WebSocket 已连接' : 'WebSocket 断开'}>
+            <Box
+              sx={{
+                width: 8,
+                height: 8,
+                borderRadius: '50%',
+                bgcolor: connected ? 'var(--color-success)' : 'var(--color-danger)',
+                flexShrink: 0,
+              }}
+            />
+          </Tooltip>
+
+          {/* 主题切换 */}
+          <Tooltip title={themeMode === 'dark' ? '亮色模式' : '暗色模式'}>
+            <IconButton size="small" onClick={onToggleTheme} sx={{ color: 'var(--color-text-muted)' }}>
+              {themeMode === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+            </IconButton>
+          </Tooltip>
+
+          {/* API 配置 */}
+          <Tooltip title="API 配置">
+            <IconButton size="small" onClick={() => setApiKeyOpen(true)} sx={{ color: 'var(--color-text-muted)' }}>
+              <Key size={18} />
+            </IconButton>
+          </Tooltip>
+
+          {/* 控制台 */}
+          <Box
+            onClick={onOpenDrawer}
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 0.75,
+              px: 1.5,
+              py: 0.5,
+              borderRadius: 'var(--radius-pill)',
+              bgcolor: 'var(--color-accent)',
+              color: 'var(--color-text-inverse)',
+              cursor: 'pointer',
+              fontWeight: 600,
+              fontSize: 13,
+              flexShrink: 0,
+              transition: 'all 150ms ease',
+              '&:hover': { bgcolor: 'var(--color-accent-hover)' },
+            }}
+          >
+            <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+              控制台
+            </Box>
+            <Gear size={16} />
           </Box>
-        </Box>
-      </Toolbar>
-    </AppBar>
+        </Toolbar>
+      </AppBar>
+
+      <ApiKeyDialog open={apiKeyOpen} onClose={() => setApiKeyOpen(false)} />
+    </>
   )
 }

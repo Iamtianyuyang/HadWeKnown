@@ -43,4 +43,5 @@ export const agentsApi = {
   roster: (params) => api.get('/agents/roster', { params }),
   get: (agentId) => api.get(`/agents/${agentId}`),
   history: (agentId, params) => api.get(`/agents/${agentId}/history`, { params }),
+  getRelationships: () => api.get('/agents/relationships'),
 }
