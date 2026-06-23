@@ -83,6 +83,8 @@ def compare_timelines(timeline_a_path: str | Path, timeline_b_path: str | Path, 
             {
                 "agent_id": aid,
                 "name": row_a["name"],
+                "score_a": round(score_a, 2),
+                "score_b": round(score_b, 2),
                 "score_delta": round(delta, 2),
                 "daily_score_delta": round(daily_b - daily_a, 2),
                 "exam_score_delta": None if exam_a_num is None or exam_b_num is None else round(exam_b_num - exam_a_num, 2),
