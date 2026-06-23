@@ -61,4 +61,5 @@ v1/config/simulation.yaml
 had_we_known_fullstack_plan.md
 had_we_known_tasks.md
 CLAUDE.md
-frontend/.vite/*
+frontend/.vite/*docs/backend-summary.md
+docs/

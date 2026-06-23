@@ -8,6 +8,7 @@ import { TopNavBar } from '../components/TopNavBar'
 import { useMode } from '../hooks/useMode'
 import { useSimulationWS } from '../hooks/useSimulationWS'
 import { getMode, toggleMode as toggleThemeMode } from '../theme'
+import { AnalyticsPage } from './AnalyticsPage'
 import { StoryPage } from './StoryPage'
 
 export function App() {
@@ -119,6 +120,10 @@ export function App() {
     rng_seed: settings.rng_seed === '' ? undefined : Number(settings.rng_seed),
   }).then(() => refreshStatus())
 
+  const currentView = page === 'analytics'
+    ? <AnalyticsPage />
+    : <StoryPage dayData={dayData} daySummary={daySummary} events={events} status={status} compareData={compareData} />
+
   return (
     <Box sx={{ bgcolor: 'var(--color-canvas, #fafaf8)', minHeight: '100vh' }}>
       <TopNavBar
@@ -153,13 +158,7 @@ export function App() {
         autoRunB={autoRunB}
         onToggleAutoRunB={() => setAutoRunB((v) => !v)}
       />
-      <StoryPage
-        dayData={dayData}
-        daySummary={daySummary}
-        events={events}
-        status={status}
-        compareData={compareData}
-      />
+      {currentView}
     </Box>
   )
 }

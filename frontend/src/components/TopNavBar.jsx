@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import { AppBar, Box, Chip, IconButton, Toolbar, Tooltip, Typography } from '@mui/material'
-import { Gear, Key, Moon, Sun, BookOpen } from '@phosphor-icons/react'
+import { Gear, Key, Moon, Sun, BookOpen, ChartLine } from '@phosphor-icons/react'
 
 import { ApiKeyDialog } from './ApiKeyDialog'
 
@@ -10,7 +10,7 @@ import { ApiKeyDialog } from './ApiKeyDialog'
  *
  * 使用 MUI AppBar + Toolbar，自动处理不同分辨率的布局。
  */
-export function TopNavBar({ mode, onToggleMode, status, connected, onOpenDrawer, themeMode, onToggleTheme }) {
+export function TopNavBar({ page, onChangePage, mode, onToggleMode, status, connected, onOpenDrawer, themeMode, onToggleTheme }) {
   const [apiKeyOpen, setApiKeyOpen] = useState(false)
 
   const isRunning = status?.status === 'running'
@@ -85,18 +85,33 @@ export function TopNavBar({ mode, onToggleMode, status, connected, onOpenDrawer,
             </Typography>
           </Box>
 
-          {/* 当前页面 */}
-          <Chip
-            icon={<BookOpen size={14} />}
-            label="学生成长故事"
-            size="small"
-            sx={{
-              bgcolor: 'var(--color-accent-light)',
-              color: 'var(--color-accent)',
-              fontWeight: 600,
-              '& .MuiChip-icon': { color: 'var(--color-accent)' },
-            }}
-          />
+          {/* 页面切换 */}
+          <Box sx={{ display: 'flex', gap: 0.5 }}>
+            {[
+              { key: 'story', label: '故事', icon: <BookOpen size={14} /> },
+              { key: 'analytics', label: '分析', icon: <ChartLine size={14} /> },
+            ].map((p) => (
+              <Chip
+                key={p.key}
+                icon={p.icon}
+                label={p.label}
+                size="small"
+                onClick={() => onChangePage?.(p.key)}
+                sx={{
+                  cursor: 'pointer',
+                  bgcolor: page === p.key ? 'var(--color-accent-light)' : 'var(--color-surface-muted)',
+                  color: page === p.key ? 'var(--color-accent)' : 'var(--color-text-muted)',
+                  fontWeight: 600,
+                  '& .MuiChip-icon': {
+                    color: page === p.key ? 'var(--color-accent)' : 'var(--color-text-muted)',
+                  },
+                  '&:hover': {
+                    bgcolor: page === p.key ? 'var(--color-accent-light)' : 'var(--color-border)',
+                  },
+                }}
+              />
+            ))}
+          </Box>
 
           {/* 弹性空间 */}
           <Box sx={{ flex: 1 }} />
