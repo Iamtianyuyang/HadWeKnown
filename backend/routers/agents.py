@@ -19,6 +19,12 @@ async def list_agent_roster(fields: Optional[str] = Query(None)):
     return simulation_service._filter_fields(simulation_service.list_agent_roster(), fields)
 
 
+@router.get("/relationships")
+async def get_relationships():
+    """获取所有学生的关系数据"""
+    return simulation_service.get_relationships()
+
+
 @router.get("/{agent_id}")
 async def get_agent(agent_id: str):
     if simulation_service.latest_day_update is None:
@@ -43,9 +49,3 @@ async def get_agent_history(
     if key not in {"A", "B"}:
         raise HTTPException(status_code=400, detail="timeline must be A, B, or current")
     return simulation_service.get_agent_history_rows(agent_id, key, metrics=metrics, limit=limit)
-
-
-@router.get("/relationships")
-async def get_relationships():
-    """获取所有学生的关系数据"""
-    return simulation_service.get_relationships()

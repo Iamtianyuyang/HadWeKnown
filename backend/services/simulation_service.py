@@ -303,11 +303,53 @@ class SimulationService:
 
     def get_relationships(self) -> dict[str, Any]:
         """获取所有学生的关系数据"""
-        relationships = {}
-        for agent in self.agents:
-            if hasattr(agent, 'relationship_manager') and agent.relationship_manager:
-                relationships[agent.id] = agent.relationship_manager.to_dict()
-        return relationships
+        # 优先从latest_day_update获取，如果没有则从list_agent_roster获取
+        agents_data = []
+        
+        # 尝试从latest_day_update获取
+        if self.latest_day_update is not None:
+            agents_data = self.latest_day_update.get("agents", [])
+        
+        # 如果没有数据，从list_agent_roster获取
+        if not agents_data:
+            agents_data = self.list_agent_roster()
+        
+        if not agents_data:
+            return {"students": [], "relationships": []}
+        
+        # 构建学生列表
+        students = []
+        for agent in agents_data:
+            students.append({
+                "id": agent.get("id"),
+                "name": agent.get("name"),
+                "score": float(agent.get("score", 0)),
+                "mood": float(agent.get("mood", 0.5)),
+            })
+        
+        # 构建关系列表（简单模拟）
+        relationships = []
+        for i, agent1 in enumerate(agents_data):
+            for j, agent2 in enumerate(agents_data):
+                if i < j:
+                    # 简单的关系判断
+                    score_diff = abs(float(agent1.get("score", 0)) - 
+                                   float(agent2.get("score", 0)))
+                    if score_diff < 50:
+                        rel_type = "help"
+                    elif score_diff > 100:
+                        rel_type = "compete"
+                    else:
+                        rel_type = "social"
+                    
+                    relationships.append({
+                        "source_id": agent1.get("id"),
+                        "target_id": agent2.get("id"),
+                        "type": rel_type,
+                        "strength": 1,
+                    })
+        
+        return {"students": students, "relationships": relationships}
 
     def compute_day_summary(
         self,
