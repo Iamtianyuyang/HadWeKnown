@@ -8,11 +8,31 @@
 
 ```text
 HadWeKnown/
-├── backend/          # FastAPI 后端（全栈接口 + WebSocket）
-├── frontend/         # React + Vite 前端可视化
-├── v1/               # 核心模拟实现（CLI + 分析）
-├── china_highschool_reference.md
-└── README.md
+├── backend/              # FastAPI 后端（REST API + WebSocket）
+│   ├── routers/          # API 路由
+│   ├── services/         # 业务逻辑
+│   │   ├── simulation_service.py    # 仿真门面
+│   │   ├── session_service.py       # 会话管理
+│   │   ├── replay_service.py        # 回放数据
+│   │   ├── simulation_controller.py # 仿真控制
+│   │   ├── analysis_service.py      # 分析服务
+│   │   └── snapshot_service.py      # 快照管理
+│   └── llm/              # LLM 集成（缓存/熔断/限流）
+├── frontend/             # React + Vite 前端可视化
+├── v1/                   # 核心模拟引擎
+│   ├── agents/           # Agent 定义
+│   ├── blocks/           # 决策模块
+│   ├── memory/           # 三层记忆系统
+│   ├── simulation/       # 模拟运行器
+│   ├── analysis/         # 分析模块
+│   │   ├── causal_chain.py    # 因果链分析
+│   │   ├── group_stats.py     # 群体统计
+│   │   ├── event_detector.py  # 关键事件检测
+│   │   ├── export.py          # Markdown/JSON 导出
+│   │   └── compare.py         # A/B 对比
+│   └── scenarios/        # 场景模板
+├── docs/                 # 文档
+└── scripts/              # 开发脚本
 ```
 
 ## 快速开始（CLI）
@@ -176,6 +196,77 @@ pip install websockets
 2. 在 `rewind_day` 自动保存快照。
 3. 注入未来记忆并启动 Timeline B。
 4. 读取并对比 A/B 两条时间线结果。
+
+## 分析与洞察（P2）
+
+模拟完成后，可通过 API 或前端查看分析结果：
+
+### 因果链分析
+
+自动识别 Top3 关键转折点，基于 Z-score 置信度：
+
+```bash
+curl http://localhost:8000/results/causal-chains?top_n=3
+```
+
+### 导出报告
+
+```bash
+# Markdown 格式
+curl http://localhost:8000/results/export/markdown -o report.md
+
+# JSON 格式
+curl http://localhost:8000/results/export/json -o data.json
+```
+
+### 群体统计
+
+按成绩段 S/A/B/C/D/F 分组对比：
+
+```bash
+curl http://localhost:8000/results/group-stats
+```
+
+### 关键事件标注
+
+自动检测分数骤变、情绪崩溃等事件：
+
+```bash
+curl http://localhost:8000/results/key-events?top_n=20
+```
+
+## 测试
+
+```bash
+# 运行全部测试
+python -m pytest v1/tests/ backend/tests/ -v
+
+# 仅运行分析模块测试
+python -m pytest v1/tests/test_causal_chain.py v1/tests/test_export.py v1/tests/test_group_stats.py v1/tests/test_event_detector.py -v
+
+# 仅运行后端测试
+python -m pytest backend/tests/ -v
+```
+
+## API 端点
+
+| 模块 | 端点 | 说明 |
+|------|------|------|
+| 仿真控制 | `POST /simulation/start` | 启动 Timeline A |
+| | `POST /simulation/rollback` | 启动 Timeline B |
+| | `POST /simulation/pause/resume/stop` | 仿真控制 |
+| | `GET /simulation/status` | 当前状态 |
+| Agent | `GET /agents` | 学生列表 |
+| | `GET /agents/{id}/history` | 学生历史 |
+| 分析 | `GET /results/compare` | A/B 对比 |
+| | `GET /results/causal-chains` | 因果链分析 |
+| | `GET /results/group-stats` | 群体统计 |
+| | `GET /results/key-events` | 关键事件 |
+| | `GET /results/export/markdown` | 导出报告 |
+| 会话 | `POST /simulation/sessions` | 创建会话 |
+| | `GET /simulation/sessions` | 列出会话 |
+
+完整 API 文档：`docs/api-reference.md`
 
 ## 安全与提交约定
 

@@ -4,8 +4,6 @@ import asyncio
 import copy
 import json
 import random
-import shutil
-import uuid
 from dataclasses import dataclass
 from datetime import datetime, date, timedelta
 from pathlib import Path
@@ -22,7 +20,7 @@ from backend.ws.manager import manager
 from v1.agents.student_agent import StudentAgent
 from v1.simulation.environment import HighSchoolEnvironment
 from v1.simulation.run import _build_llm, _load_simulation_config, _resolve_run_params
-from v1.simulation.llm import set_log_callback, set_log_context, clear_log_context
+from v1.simulation.llm import set_log_callback, set_log_context
 
 
 @dataclass
@@ -1392,7 +1390,7 @@ class SimulationService:
             )
 
             env.advance()
-            await asyncio.sleep(self.SPEED_DELAY.get(self.current_speed, 0.0))
+            await asyncio.sleep(self.controller.delay)
             if single_step_mode and day < end_day:
                 self.pause_flag = True
                 self.sim_state["status"] = "paused"
