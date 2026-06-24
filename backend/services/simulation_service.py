@@ -14,6 +14,9 @@ from typing import Any
 import yaml
 
 from backend.models.schemas import AgentState, DaySummary, DayUpdate
+from backend.services.replay_service import ReplayService
+from backend.services.session_service import SessionService
+from backend.services.simulation_controller import SimulationController
 from backend.services.snapshot_service import SnapshotService
 from backend.ws.manager import manager
 from v1.agents.student_agent import StudentAgent
@@ -33,12 +36,22 @@ class RuntimeConfig:
 
 
 class SimulationService:
-    SPEED_DELAY = {"normal": 2.0, "fast": 0.5, "max": 0.0}
 
     def __init__(self, config_dir: Path, output_dir: Path) -> None:
         self.config_dir = config_dir
         self.output_dir = output_dir
         self.snapshot_service = SnapshotService()
+        self.session_service = SessionService(output_dir, config_dir)
+        self.session_service.set_runtime_getter(lambda: self.runtime)
+        self.session_service.set_replay_days_getter(self.list_replay_days)
+        self.replay_service = ReplayService(output_dir)
+        self.replay_service.set_agents_getter(lambda: self.agents)
+        self.replay_service.set_results_store_getter(lambda: self.results_store)
+        self.replay_service.set_runtime_getter(lambda: self.runtime)
+        self.replay_service.set_config_getter(self.get_public_config)
+        self.controller = SimulationController()
+        self.controller.set_state_ref(self.sim_state)
+        self.controller.set_log_callback(self._push_log)
 
         self.sim_state: dict[str, Any] = {
             "status": "idle",
@@ -47,11 +60,11 @@ class SimulationService:
             "total_days": 365,
             "total_agents": 0,
         }
-        self.current_speed = "normal"
-        self.pause_flag = False
-        self.step_once_budget = 0
-        self.stop_requested = False
-        self.task: asyncio.Task | None = None
+        self.current_speed = self.controller.current_speed
+        self.pause_flag = self.controller.pause_flag
+        self.step_once_budget = self.controller.step_once_budget
+        self.stop_requested = self.controller.stop_requested
+        self.task = self.controller.task
 
         self.agents: list[StudentAgent] = []
         self.llm: Any = None
@@ -73,6 +86,9 @@ class SimulationService:
         self.log_seq: int = 0
         self.llm_calls_total: int = 0
         self.llm_calls_delta: int = 0
+        self.llm_errors_total: int = 0
+        self.llm_cache_hits_total: int = 0
+        self.llm_total_latency: float = 0.0
 
         # Set up log callback for LLM logs
         self._setup_llm_logging()
@@ -80,16 +96,29 @@ class SimulationService:
     def _setup_llm_logging(self) -> None:
         """Set up LLM log callback to forward logs to webui."""
         def _llm_log_callback(entry: dict[str, Any]) -> None:
+            message = entry.get("message", "")
+            message_lower = message.lower()
+
             # Track LLM calls from log messages
-            message_lower = entry.get("message", "").lower()
-            if "llm api response received" in message_lower or "response received" in message_lower:
+            if "llm response ok" in message_lower or "llm call complete" in message_lower:
                 self.llm_calls_total += 1
                 self.llm_calls_delta += 1
+                # Extract latency if present
+                if "latency=" in message:
+                    try:
+                        latency_str = message.split("latency=")[1].split("s")[0]
+                        self.llm_total_latency += float(latency_str)
+                    except (ValueError, IndexError):
+                        pass
+            elif "cache hit" in message_lower:
+                self.llm_cache_hits_total += 1
+            elif "error" in message_lower or "timeout" in message_lower or "rate limit" in message_lower:
+                self.llm_errors_total += 1
 
             # Forward to webui logs
             self._push_log(
                 level=entry.get("level", "info"),
-                message=entry.get("message", ""),
+                message=message,
                 llm_logger=entry.get("logger_name"),
             )
 
@@ -198,6 +227,40 @@ class SimulationService:
         if len(rows) > safe_limit:
             rows = rows[-safe_limit:]
         return {"logs": rows, "latest_seq": self.log_seq}
+
+    def get_llm_stats(self) -> dict[str, Any]:
+        """获取详细的 LLM 统计信息"""
+        stats = {
+            "calls_total": self.llm_calls_total,
+            "errors_total": self.llm_errors_total,
+            "cache_hits_total": self.llm_cache_hits_total,
+            "avg_latency": round(
+                self.llm_total_latency / max(self.llm_calls_total, 1), 2
+            ),
+        }
+
+        # 从 LLM 实例获取更详细的统计
+        if self.llm and hasattr(self.llm, "stats"):
+            llm_stats = self.llm.stats()
+            stats.update({
+                "provider": llm_stats.get("provider", "unknown"),
+                "call_count": llm_stats.get("call_count", 0),
+                "cache_hits": llm_stats.get("cache_hits", 0),
+                "batch_count": llm_stats.get("batch_count", 0),
+                "avg_latency_seconds": llm_stats.get("avg_latency_seconds", 0),
+                "circuit_breaker": llm_stats.get("circuit_breaker", {}),
+            })
+
+        # 从 rate_limiter 获取统计
+        if self.llm and hasattr(self.llm, "rate_limiter"):
+            rl = self.llm.rate_limiter
+            stats["rate_limiter"] = {
+                "max_tokens": rl.max_tokens,
+                "refill_rate": rl.refill_rate,
+                "current_tokens": round(rl._tokens, 1),
+            }
+
+        return stats
 
     def load_agents(self, agents_dir: Path) -> list[dict[str, Any]]:
         files = sorted(agents_dir.glob("agent_*.yaml"))
@@ -745,397 +808,49 @@ class SimulationService:
             rng_seed=params["rng_seed"],
         )
 
+    # === 回放数据管理（委托给 ReplayService） ===
+
     def _prepare_replay_dir(self, timeline: str, clear: bool = False) -> Path:
-        replay_dir = self.output_dir / f"timeline_{timeline.lower()}" / "replay"
-        if clear and replay_dir.exists():
-            shutil.rmtree(replay_dir, ignore_errors=True)
-        replay_dir.mkdir(parents=True, exist_ok=True)
-        if clear:
-            self.replay_days[timeline] = []
-            (replay_dir / "index.json").write_text(
-                json.dumps({"timeline": timeline, "days": []}, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-        return replay_dir
+        return self.replay_service.prepare_dir(timeline, clear=clear)
 
     def _persist_day_replay(self, timeline: str, day: int, day_payload: dict[str, Any]) -> None:
-        replay_dir = self._prepare_replay_dir(timeline, clear=False)
-        (replay_dir / f"day_{day:03d}.json").write_text(
-            json.dumps(day_payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        if day not in self.replay_days[timeline]:
-            self.replay_days[timeline].append(day)
-            self.replay_days[timeline].sort()
-        (replay_dir / "index.json").write_text(
-            json.dumps(
-                {"timeline": timeline, "days": self.replay_days[timeline]},
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+        self.replay_service.persist_day(timeline, day, day_payload)
+        self.replay_days = self.replay_service.replay_days
 
-    def _build_rich_day_replay_payload(
-        self,
-        timeline: str,
-        day: int,
-        exam_label: str | None,
-        day_rows: list[dict[str, Any]],
-        live_update: dict[str, Any],
-    ) -> dict[str, Any]:
-        run_cfg = self.get_public_config()
-        day_date = None
-        if self.runtime is not None:
-            try:
-                day_date = (date.fromisoformat(self.runtime.start_date) + timedelta(days=day)).isoformat()
-            except Exception:
-                day_date = None
-
-        avg_score = round(sum(float(r.get("daily_score", 0.0)) for r in day_rows) / max(1, len(day_rows)), 2)
-        avg_mood = round(sum(float(r.get("mood", 0.0)) for r in day_rows) / max(1, len(day_rows)), 4)
-        avg_anxiety = round(sum(float(r.get("anxiety_level", 0.0)) for r in day_rows) / max(1, len(day_rows)), 4)
-        avg_sleep = round(sum(float(r.get("sleep_hours", 0.0)) for r in day_rows) / max(1, len(day_rows)), 2)
-        avg_study = round(sum(float(r.get("study_hours", 0.0)) for r in day_rows) / max(1, len(day_rows)), 2)
-
-        score_values = [float(r.get("daily_score", 0.0)) for r in day_rows]
-        summary = {
-            "agents_count": len(day_rows),
-            "avg_daily_score": avg_score,
-            "avg_mood": avg_mood,
-            "avg_anxiety": avg_anxiety,
-            "avg_sleep_hours": avg_sleep,
-            "avg_study_hours": avg_study,
-            "min_daily_score": round(min(score_values), 2) if score_values else None,
-            "max_daily_score": round(max(score_values), 2) if score_values else None,
-            "score_spread": round(max(score_values) - min(score_values), 2) if score_values else None,
-        }
-
-        row_by_id = {str(r.get("agent_id")): r for r in day_rows}
-        agents_payload: list[dict[str, Any]] = []
-        for agent in self.agents:
-            aid = agent.id
-            today_row = row_by_id.get(aid, {})
-            history_rows = list(self.results_store.get(timeline, {}).get(aid, []))
-            agents_payload.append(
-                {
-                    "id": aid,
-                    "name": agent.name,
-                    "archetype": agent.profile.get("archetype", ""),
-                    "profile": {
-                        "background": agent.profile.get("background"),
-                        "goal": agent.profile.get("goal"),
-                        "core_conflict": agent.profile.get("core_conflict"),
-                        "personality": agent.profile.get("personality", {}),
-                    },
-                    "today": today_row,
-                    "history": history_rows,
-                    "state_snapshot": dict(agent.custom_data_pool),
-                }
-            )
-
-        return {
-            "version": 2,
-            "saved_at": datetime.utcnow().isoformat() + "Z",
-            "timeline": timeline,
-            "day": day,
-            "date": day_date,
-            "event": exam_label,
-            "summary": summary,
-            "live_update": live_update,
-            "agents": agents_payload,
-            "simulation_config": run_cfg,
-        }
+    def _build_rich_day_replay_payload(self, timeline, day, exam_label, day_rows, live_update):
+        return self.replay_service.build_day_payload(timeline, day, exam_label, day_rows, live_update)
 
     def list_replay_days(self, timeline: str) -> list[int]:
-        key = str(timeline).upper()
-        if key not in {"A", "B"}:
-            return []
-        replay_dir = self._prepare_replay_dir(key, clear=False)
-        index_path = replay_dir / "index.json"
-        if index_path.exists():
-            try:
-                payload = json.loads(index_path.read_text(encoding="utf-8"))
-                days = payload.get("days", [])
-                return [int(d) for d in days]
-            except Exception:
-                return list(self.replay_days.get(key, []))
-        return list(self.replay_days.get(key, []))
+        return self.replay_service.list_days(timeline)
 
     def get_replay_day(self, timeline: str, day: int) -> dict[str, Any] | None:
-        key = str(timeline).upper()
-        if key not in {"A", "B"}:
-            return None
-        replay_dir = self._prepare_replay_dir(key, clear=False)
-        day_file = replay_dir / f"day_{int(day):03d}.json"
-        if not day_file.exists():
-            return None
-        return json.loads(day_file.read_text(encoding="utf-8"))
+        return self.replay_service.get_day(timeline, day)
 
-    # === 回放会话管理 ===
-
-    def _get_sessions_dir(self) -> Path:
-        """获取回放会话存储目录。"""
-        sessions_dir = self.output_dir / "sessions"
-        sessions_dir.mkdir(parents=True, exist_ok=True)
-        return sessions_dir
-
-    def _create_session_metadata(
-        self,
-        session_id: str,
-        name: str,
-        start_day: int,
-        end_day: int,
-        rewind_day: int,
-        start_date: str,
-        rng_seed: int | None,
-    ) -> dict[str, Any]:
-        """创建会话元数据。"""
-        return {
-            "id": session_id,
-            "name": name,
-            "created_at": datetime.utcnow().isoformat() + "Z",
-            "updated_at": datetime.utcnow().isoformat() + "Z",
-            "start_day": start_day,
-            "end_day": end_day,
-            "rewind_day": rewind_day,
-            "start_date": start_date,
-            "rng_seed": rng_seed,
-            "has_timeline_a": False,
-            "has_timeline_b": False,
-            "timeline_a_days": [],
-            "timeline_b_days": [],
-            "description": "",
-        }
+    # === 回放会话管理（委托给 SessionService） ===
 
     def create_session(self, name: str | None = None, description: str = "") -> dict[str, Any]:
-        """创建新的回放会话。"""
-        session_id = str(uuid.uuid4())[:8]
-        session_name = name or f"session_{session_id}"
-
-        if self.runtime is None:
-            # 如果没有运行时配置，使用默认值
-            metadata = self._create_session_metadata(
-                session_id=session_id,
-                name=session_name,
-                start_day=0,
-                end_day=364,
-                rewind_day=100,
-                start_date="2024-08-01",
-                rng_seed=42,
-            )
-        else:
-            metadata = self._create_session_metadata(
-                session_id=session_id,
-                name=session_name,
-                start_day=self.runtime.start_day,
-                end_day=self.runtime.end_day,
-                rewind_day=self.runtime.rewind_day,
-                start_date=self.runtime.start_date,
-                rng_seed=self.runtime.rng_seed,
-            )
-
-        metadata["description"] = description
-
-        # 创建会话目录
-        session_dir = self._get_sessions_dir() / session_id
-        session_dir.mkdir(parents=True, exist_ok=True)
-
-        # 保存元数据
-        (session_dir / "metadata.json").write_text(
-            json.dumps(metadata, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-
-        return metadata
+        return self.session_service.create(name=name, description=description)
 
     def list_sessions(self) -> list[dict[str, Any]]:
-        """列出所有回放会话。"""
-        sessions_dir = self._get_sessions_dir()
-        sessions = []
-
-        if not sessions_dir.exists():
-            return sessions
-
-        for session_dir in sessions_dir.iterdir():
-            if not session_dir.is_dir():
-                continue
-            metadata_path = session_dir / "metadata.json"
-            if metadata_path.exists():
-                try:
-                    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-                    sessions.append(metadata)
-                except Exception:
-                    pass
-
-        # 按创建时间倒序排列
-        sessions.sort(key=lambda s: s.get("created_at", ""), reverse=True)
-        return sessions
+        return self.session_service.list_all()
 
     def get_session(self, session_id: str) -> dict[str, Any] | None:
-        """获取单个会话的元数据。"""
-        session_dir = self._get_sessions_dir() / session_id
-        metadata_path = session_dir / "metadata.json"
-        if not metadata_path.exists():
-            return None
-        try:
-            return json.loads(metadata_path.read_text(encoding="utf-8"))
-        except Exception:
-            return None
-
-    def _update_session_metadata(self, session_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
-        """更新会话元数据。"""
-        metadata = self.get_session(session_id)
-        if metadata is None:
-            return None
-
-        metadata.update(updates)
-        metadata["updated_at"] = datetime.utcnow().isoformat() + "Z"
-
-        session_dir = self._get_sessions_dir() / session_id
-        (session_dir / "metadata.json").write_text(
-            json.dumps(metadata, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-
-        return metadata
+        return self.session_service.get(session_id)
 
     def save_current_to_session(self, session_id: str | None = None, name: str | None = None) -> dict[str, Any]:
-        """将当前运行的数据保存到会话。"""
-        # 如果没有指定会话 ID，创建新会话
-        if session_id is None:
-            metadata = self.create_session(name=name)
-            session_id = metadata["id"]
-        else:
-            metadata = self.get_session(session_id)
-            if metadata is None:
-                metadata = self.create_session(name=name)
-                session_id = metadata["id"]
-
-        session_dir = self._get_sessions_dir() / session_id
-
-        # 保存 Timeline A 数据
-        timeline_a_src = self.output_dir / "timeline_a"
-        if timeline_a_src.exists():
-            timeline_a_dst = session_dir / "timeline_a"
-            if timeline_a_dst.exists():
-                shutil.rmtree(timeline_a_dst, ignore_errors=True)
-            shutil.copytree(timeline_a_src, timeline_a_dst)
-            metadata["has_timeline_a"] = True
-            metadata["timeline_a_days"] = self.list_replay_days("A")
-
-        # 保存 Timeline B 数据
-        timeline_b_src = self.output_dir / "timeline_b"
-        if timeline_b_src.exists():
-            timeline_b_dst = session_dir / "timeline_b"
-            if timeline_b_dst.exists():
-                shutil.rmtree(timeline_b_dst, ignore_errors=True)
-            shutil.copytree(timeline_b_src, timeline_b_dst)
-            metadata["has_timeline_b"] = True
-            metadata["timeline_b_days"] = self.list_replay_days("B")
-
-        # 保存快照
-        snapshots_src = self.output_dir / "snapshots"
-        if snapshots_src.exists():
-            snapshots_dst = session_dir / "snapshots"
-            if snapshots_dst.exists():
-                shutil.rmtree(snapshots_dst, ignore_errors=True)
-            shutil.copytree(snapshots_src, snapshots_dst)
-
-        # 保存 regrets.json
-        regrets_src = self.output_dir / "regrets.json"
-        if regrets_src.exists():
-            shutil.copy2(regrets_src, session_dir / "regrets.json")
-
-        # 保存 comparison.json
-        comparison_src = self.output_dir / "comparison.json"
-        if comparison_src.exists():
-            shutil.copy2(comparison_src, session_dir / "comparison.json")
-
-        # 保存配置
-        config_src = self.config_dir / "simulation.yaml"
-        if config_src.exists():
-            shutil.copy2(config_src, session_dir / "simulation.yaml")
-
-        # 更新元数据
-        metadata = self._update_session_metadata(session_id, {
-            "has_timeline_a": metadata["has_timeline_a"],
-            "has_timeline_b": metadata["has_timeline_b"],
-            "timeline_a_days": metadata["timeline_a_days"],
-            "timeline_b_days": metadata["timeline_b_days"],
-        })
-
-        return metadata if metadata else {}
+        return self.session_service.save_current(session_id=session_id, name=name)
 
     def load_session(self, session_id: str) -> bool:
-        """加载回放会话到当前输出目录。"""
-        session_dir = self._get_sessions_dir() / session_id
-        if not session_dir.exists():
-            return False
-
-        # 清空当前输出目录
-        for item in self.output_dir.iterdir():
-            if item.is_file():
-                item.unlink()
-            elif item.is_dir() and item.name != "sessions":
-                shutil.rmtree(item, ignore_errors=True)
-
-        # 复制会话内容到输出目录
-        for item in session_dir.iterdir():
-            if item.name == "metadata.json":
-                continue
-            if item.is_dir():
-                shutil.copytree(item, self.output_dir / item.name)
-            else:
-                shutil.copy2(item, self.output_dir / item.name)
-
-        # 更新内存中的回放天数索引
-        self.replay_days["A"] = []
-        self.replay_days["B"] = []
-
-        metadata = self.get_session(session_id)
-        if metadata:
-            self.replay_days["A"] = metadata.get("timeline_a_days", [])
-            self.replay_days["B"] = metadata.get("timeline_b_days", [])
-
-        return True
+        return self.session_service.load(session_id)
 
     def delete_session(self, session_id: str) -> bool:
-        """删除回放会话。"""
-        session_dir = self._get_sessions_dir() / session_id
-        if not session_dir.exists():
-            return False
-        shutil.rmtree(session_dir, ignore_errors=True)
-        return True
+        return self.session_service.delete(session_id)
 
     def get_session_replay_day(self, session_id: str, timeline: str, day: int) -> dict[str, Any] | None:
-        """从指定会话获取某一天的回放数据。"""
-        session_dir = self._get_sessions_dir() / session_id
-        if not session_dir.exists():
-            return None
-
-        key = str(timeline).upper()
-        if key not in {"A", "B"}:
-            return None
-
-        day_file = session_dir / f"timeline_{key.lower()}" / "replay" / f"day_{int(day):03d}.json"
-        if not day_file.exists():
-            return None
-
-        return json.loads(day_file.read_text(encoding="utf-8"))
+        return self.session_service.get_replay_day(session_id, timeline, day)
 
     def list_session_replay_days(self, session_id: str, timeline: str) -> list[int]:
-        """列出指定会话中某个时间线的可用天数。"""
-        metadata = self.get_session(session_id)
-        if metadata is None:
-            return []
-
-        key = str(timeline).upper()
-        if key == "A":
-            return metadata.get("timeline_a_days", [])
-        elif key == "B":
-            return metadata.get("timeline_b_days", [])
-        return []
+        return self.session_service.list_replay_days(session_id, timeline)
 
     @staticmethod
     def _resolve_llm_concurrency(cfg: dict[str, Any]) -> int:
@@ -1887,75 +1602,38 @@ class SimulationService:
             self.sim_state["status"] = "error"
             self._push_log("error", f"Timeline B 运行失败: {exc}", timeline="B", day=self.sim_state.get("current_day"))
 
+    # === 仿真控制（委托给 SimulationController） ===
+
     def pause(self) -> dict[str, str]:
-        self.pause_flag = True
-        self.step_once_budget = 0
-        self.sim_state["status"] = "paused"
-        self._push_log("warn", "模拟已暂停")
-        return {"message": "已暂停"}
+        return self.controller.pause()
 
     def resume(self) -> dict[str, str]:
-        self.pause_flag = False
-        self.step_once_budget = 0
-        self.sim_state["status"] = "running"
-        self._push_log("info", "模拟已恢复")
-        return {"message": "已恢复"}
+        return self.controller.resume()
 
     def step_once(self) -> dict[str, str]:
-        if not self.task or self.task.done():
-            return {"message": "当前没有运行中的模拟，无法单步"}
-        if self.sim_state.get("status") != "paused":
-            return {"message": "请先暂停后再单步"}
-        self.pause_flag = True
-        self.step_once_budget = 1
-        self.sim_state["status"] = "running"
-        self._push_log("info", "收到单步请求，准备推进一天")
-        return {"message": "单步执行已触发"}
+        return self.controller.step_once()
 
     def stop(self) -> dict[str, str]:
-        if self.task and not self.task.done():
-            self.pause_flag = False
-            self.step_once_budget = 0
-            self.in_progress_day_update = None
-            self.stop_requested = True
-            self.task.cancel()
-            self.sim_state["status"] = "stopped"
-            self._push_log("warn", "模拟已停止", day=self.sim_state.get("current_day"))
-            clear_log_context()
-            return {"message": "已停止当前模拟"}
-        if self.sim_state.get("status") == "paused":
-            self.pause_flag = False
-            self.step_once_budget = 0
-            self.in_progress_day_update = None
-            self.sim_state["status"] = "stopped"
-            self._push_log("warn", "模拟已停止", day=self.sim_state.get("current_day"))
-            clear_log_context()
-            return {"message": "已停止当前模拟"}
-        clear_log_context()
-        return {"message": "当前没有运行中的模拟"}
+        result = self.controller.stop()
+        self.in_progress_day_update = None
+        return result
 
     def reset(self) -> dict[str, str]:
-        self.pause_flag = False
-        self.step_once_budget = 0
-        self.stop_requested = False
-        self.sim_state.update({"status": "idle", "timeline": "A", "current_day": 0})
-        self.latest_day_update = None
-        self.in_progress_day_update = None
-        self.day_events_index = {"A": [], "B": []}
-        self.teacher_interactions = {"A": [], "B": []}
-        self.logs = []
-        self.log_seq = 0
-        self.llm_calls_total = 0
-        self.llm_calls_delta = 0
-        clear_log_context()
-        self._push_log("info", "状态已重置")
-        return {"message": "已重置"}
+        def _extra_reset():
+            self.latest_day_update = None
+            self.in_progress_day_update = None
+            self.day_events_index = {"A": [], "B": []}
+            self.teacher_interactions = {"A": [], "B": []}
+            self.logs = []
+            self.log_seq = 0
+            self.llm_calls_total = 0
+            self.llm_calls_delta = 0
+        return self.controller.reset(extra_reset=_extra_reset)
 
     def set_speed(self, speed: str) -> dict[str, str]:
-        if speed not in self.SPEED_DELAY:
-            return {"message": f"非法速度: {speed}"}
-        self.current_speed = speed
-        return {"message": f"速度已切换为 {speed}"}
+        result = self.controller.set_speed(speed)
+        self.current_speed = self.controller.current_speed
+        return result
 
 
 simulation_service = SimulationService(config_dir=Path("v1/config"), output_dir=Path("v1/results"))

@@ -1,151 +1,237 @@
-"""会话服务 — 管理仿真会话的保存、加载、删除
-
-从 simulation_service.py 拆分出来的会话管理逻辑。
-"""
-
 from __future__ import annotations
 
 import json
-import logging
 import shutil
+import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-
-logger = logging.getLogger(__name__)
+from typing import Any
 
 
 class SessionService:
-    """会话管理服务
+    """回放会话管理服务。
 
-    会话目录结构:
-        sessions/
-        ├── {session_id}/
-        │   ├── metadata.json
-        │   ├── timeline_a/
-        │   ├── timeline_b/
-        │   └── snapshots/
-        └── ...
+    职责：会话的创建、查询、保存、加载、删除。
+    从 SimulationService 中提取，保持 API 不变。
     """
 
-    def __init__(self, output_dir: Path):
+    def __init__(self, output_dir: Path, config_dir: Path) -> None:
         self.output_dir = output_dir
-        self.sessions_dir = output_dir / "sessions"
-        self.sessions_dir.mkdir(parents=True, exist_ok=True)
+        self.config_dir = config_dir
+        self._runtime_getter: Any = None
+        self._replay_days_getter: Any = None
 
-    def list_sessions(self) -> List[Dict[str, Any]]:
-        """列出所有会话"""
-        sessions = []
-        for path in sorted(self.sessions_dir.iterdir()):
-            if path.is_dir():
-                meta_path = path / "metadata.json"
-                if meta_path.exists():
-                    try:
-                        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                        meta["id"] = path.name
-                        sessions.append(meta)
-                    except Exception as e:
-                        logger.error(f"Failed to read session metadata {path}: {e}")
-        return sessions
+    def set_runtime_getter(self, getter) -> None:
+        """注入获取 RuntimeConfig 的回调。"""
+        self._runtime_getter = getter
 
-    def save_session(self, name: str, description: str = "") -> Dict[str, Any]:
-        """保存当前运行结果为会话
+    def set_replay_days_getter(self, getter) -> None:
+        """注入获取 replay_days 的回调。"""
+        self._replay_days_getter = getter
 
-        Args:
-            name: 会话名称
-            description: 会话描述
+    def _get_sessions_dir(self) -> Path:
+        sessions_dir = self.output_dir / "sessions"
+        sessions_dir.mkdir(parents=True, exist_ok=True)
+        return sessions_dir
 
-        Returns:
-            会话元数据
-        """
-        session_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-        session_dir = self.sessions_dir / session_id
-        session_dir.mkdir(parents=True, exist_ok=True)
-
-        # 复制结果文件
-        for item in ["timeline_a", "timeline_b", "snapshots", "regrets.json", "comparison.json"]:
-            src = self.output_dir / item
-            dst = session_dir / item
-            if src.exists():
-                if src.is_dir():
-                    shutil.copytree(src, dst, dirs_exist_ok=True)
-                else:
-                    shutil.copy2(src, dst)
-
-        # 保存元数据
-        metadata = {
+    def _create_metadata(
+        self,
+        session_id: str,
+        name: str,
+        start_day: int,
+        end_day: int,
+        rewind_day: int,
+        start_date: str,
+        rng_seed: int | None,
+    ) -> dict[str, Any]:
+        now = datetime.utcnow().isoformat() + "Z"
+        return {
+            "id": session_id,
             "name": name,
-            "description": description,
-            "created_at": datetime.now().isoformat(),
-            "source_dir": str(self.output_dir),
+            "created_at": now,
+            "updated_at": now,
+            "start_day": start_day,
+            "end_day": end_day,
+            "rewind_day": rewind_day,
+            "start_date": start_date,
+            "rng_seed": rng_seed,
+            "has_timeline_a": False,
+            "has_timeline_b": False,
+            "timeline_a_days": [],
+            "timeline_b_days": [],
+            "description": "",
         }
-        meta_path = session_dir / "metadata.json"
-        meta_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
 
-        logger.info(f"Session saved: {session_id} ({name})")
-        return {"id": session_id, **metadata}
+    def _list_replay_days(self, timeline: str) -> list[int]:
+        if self._replay_days_getter:
+            return self._replay_days_getter(timeline)
+        return []
 
-    def load_session(self, session_id: str) -> Optional[Dict[str, Any]]:
-        """加载会话元数据"""
-        session_dir = self.sessions_dir / session_id
-        meta_path = session_dir / "metadata.json"
+    def create(self, name: str | None = None, description: str = "") -> dict[str, Any]:
+        session_id = str(uuid.uuid4())[:8]
+        session_name = name or f"session_{session_id}"
 
-        if not meta_path.exists():
-            return None
+        runtime = self._runtime_getter() if self._runtime_getter else None
+        if runtime is None:
+            metadata = self._create_metadata(
+                session_id=session_id, name=session_name,
+                start_day=0, end_day=364, rewind_day=100,
+                start_date="2024-08-01", rng_seed=42,
+            )
+        else:
+            metadata = self._create_metadata(
+                session_id=session_id, name=session_name,
+                start_day=runtime.start_day, end_day=runtime.end_day,
+                rewind_day=runtime.rewind_day, start_date=runtime.start_date,
+                rng_seed=runtime.rng_seed,
+            )
 
-        try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            meta["id"] = session_id
-            return meta
-        except Exception as e:
-            logger.error(f"Failed to load session {session_id}: {e}")
-            return None
+        metadata["description"] = description
 
-    def delete_session(self, session_id: str) -> bool:
-        """删除会话"""
-        session_dir = self.sessions_dir / session_id
-        if not session_dir.exists():
-            return False
+        session_dir = self._get_sessions_dir() / session_id
+        session_dir.mkdir(parents=True, exist_ok=True)
+        (session_dir / "metadata.json").write_text(
+            json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8",
+        )
 
-        try:
-            shutil.rmtree(session_dir)
-            logger.info(f"Session deleted: {session_id}")
-            return True
-        except Exception as e:
-            logger.error(f"Failed to delete session {session_id}: {e}")
-            return False
+        return metadata
 
-    def get_session_results(self, session_id: str) -> Optional[Dict[str, Any]]:
-        """获取会话的结果数据"""
-        session_dir = self.sessions_dir / session_id
-        if not session_dir.exists():
-            return None
-
-        results = {}
-
-        # 加载 comparison.json
-        comp_path = session_dir / "comparison.json"
-        if comp_path.exists():
-            try:
-                results["comparison"] = json.loads(comp_path.read_text(encoding="utf-8"))
-            except Exception:
-                pass
-
-        # 加载 regrets.json
-        regrets_path = session_dir / "regrets.json"
-        if regrets_path.exists():
-            try:
-                results["regrets"] = json.loads(regrets_path.read_text(encoding="utf-8"))
-            except Exception:
-                pass
-
-        # 加载 timeline 结果
-        for timeline in ["timeline_a", "timeline_b"]:
-            results_path = session_dir / timeline / "results.json"
-            if results_path.exists():
+    def list_all(self) -> list[dict[str, Any]]:
+        sessions_dir = self._get_sessions_dir()
+        sessions = []
+        if not sessions_dir.exists():
+            return sessions
+        for session_dir in sessions_dir.iterdir():
+            if not session_dir.is_dir():
+                continue
+            metadata_path = session_dir / "metadata.json"
+            if metadata_path.exists():
                 try:
-                    results[timeline] = json.loads(results_path.read_text(encoding="utf-8"))
+                    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                    sessions.append(metadata)
                 except Exception:
                     pass
+        sessions.sort(key=lambda s: s.get("created_at", ""), reverse=True)
+        return sessions
 
-        return results if results else None
+    def get(self, session_id: str) -> dict[str, Any] | None:
+        session_dir = self._get_sessions_dir() / session_id
+        metadata_path = session_dir / "metadata.json"
+        if not metadata_path.exists():
+            return None
+        try:
+            return json.loads(metadata_path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
+    def _update_metadata(self, session_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        metadata = self.get(session_id)
+        if metadata is None:
+            return None
+        metadata.update(updates)
+        metadata["updated_at"] = datetime.utcnow().isoformat() + "Z"
+        session_dir = self._get_sessions_dir() / session_id
+        (session_dir / "metadata.json").write_text(
+            json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8",
+        )
+        return metadata
+
+    def save_current(self, session_id: str | None = None, name: str | None = None) -> dict[str, Any]:
+        if session_id is None:
+            metadata = self.create(name=name)
+            session_id = metadata["id"]
+        else:
+            metadata = self.get(session_id)
+            if metadata is None:
+                metadata = self.create(name=name)
+                session_id = metadata["id"]
+
+        session_dir = self._get_sessions_dir() / session_id
+
+        for timeline in ("a", "b"):
+            src = self.output_dir / f"timeline_{timeline}"
+            if src.exists():
+                dst = session_dir / f"timeline_{timeline}"
+                if dst.exists():
+                    shutil.rmtree(dst, ignore_errors=True)
+                shutil.copytree(src, dst)
+                key = timeline.upper()
+                metadata[f"has_timeline_{timeline}"] = True
+                metadata[f"timeline_{timeline}_days"] = self._list_replay_days(key)
+
+        for item_name in ("snapshots",):
+            src = self.output_dir / item_name
+            if src.exists():
+                dst = session_dir / item_name
+                if dst.exists():
+                    shutil.rmtree(dst, ignore_errors=True)
+                shutil.copytree(src, dst)
+
+        for file_name in ("regrets.json", "comparison.json"):
+            src = self.output_dir / file_name
+            if src.exists():
+                shutil.copy2(src, session_dir / file_name)
+
+        config_src = self.config_dir / "simulation.yaml"
+        if config_src.exists():
+            shutil.copy2(config_src, session_dir / "simulation.yaml")
+
+        metadata = self._update_metadata(session_id, {
+            "has_timeline_a": metadata["has_timeline_a"],
+            "has_timeline_b": metadata["has_timeline_b"],
+            "timeline_a_days": metadata["timeline_a_days"],
+            "timeline_b_days": metadata["timeline_b_days"],
+        })
+
+        return metadata if metadata else {}
+
+    def load(self, session_id: str) -> bool:
+        session_dir = self._get_sessions_dir() / session_id
+        if not session_dir.exists():
+            return False
+
+        for item in self.output_dir.iterdir():
+            if item.is_file():
+                item.unlink()
+            elif item.is_dir() and item.name != "sessions":
+                shutil.rmtree(item, ignore_errors=True)
+
+        for item in session_dir.iterdir():
+            if item.name == "metadata.json":
+                continue
+            if item.is_dir():
+                shutil.copytree(item, self.output_dir / item.name)
+            else:
+                shutil.copy2(item, self.output_dir / item.name)
+
+        return True
+
+    def delete(self, session_id: str) -> bool:
+        session_dir = self._get_sessions_dir() / session_id
+        if not session_dir.exists():
+            return False
+        shutil.rmtree(session_dir, ignore_errors=True)
+        return True
+
+    def get_replay_day(self, session_id: str, timeline: str, day: int) -> dict[str, Any] | None:
+        session_dir = self._get_sessions_dir() / session_id
+        if not session_dir.exists():
+            return None
+        key = str(timeline).upper()
+        if key not in {"A", "B"}:
+            return None
+        day_file = session_dir / f"timeline_{key.lower()}" / "replay" / f"day_{int(day):03d}.json"
+        if not day_file.exists():
+            return None
+        return json.loads(day_file.read_text(encoding="utf-8"))
+
+    def list_replay_days(self, session_id: str, timeline: str) -> list[int]:
+        metadata = self.get(session_id)
+        if metadata is None:
+            return []
+        key = str(timeline).upper()
+        if key == "A":
+            return metadata.get("timeline_a_days", [])
+        elif key == "B":
+            return metadata.get("timeline_b_days", [])
+        return []
