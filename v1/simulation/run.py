@@ -21,7 +21,7 @@ from v1.memory.inject import generate_regret, inject_future_memory
 from v1.memory.snapshot import load_snapshot, save_snapshot
 from v1.simulation.environment import HighSchoolEnvironment
 from v1.simulation.factor_graph import FactorGraph
-from v1.simulation.llm import OpenAICompatConfig, OpenAICompatibleLLM, RuleBasedLLM
+from v1.simulation.llm import MockLLM, OpenAICompatConfig, OpenAICompatibleLLM, RuleBasedLLM
 from v1.simulation.random_events import RandomEventPool
 from v1.teacher.interaction import build_teacher_interaction
 
@@ -84,6 +84,12 @@ def _load_simulation_config(config_dir: Path) -> dict[str, Any]:
 def _build_llm(cfg: dict[str, Any]):
     llm_cfg = cfg.get("llm_request", {}) or {}
     request_type = str(llm_cfg.get("request_type", "rule_based")).lower()
+    
+    # 测试模式：使用 MockLLM，不需要真实 API
+    if request_type == "mock":
+        mode = str(llm_cfg.get("mock_mode", "deterministic")).lower()
+        return MockLLM(mode=mode)
+    
     if request_type == "openai":
         disable_under_pytest = _to_bool(llm_cfg.get("disable_api_under_pytest"), True)
         allow_under_pytest = _to_bool(llm_cfg.get("allow_openai_under_pytest"), False)

@@ -5,9 +5,12 @@ import {
   FormControl, IconButton, InputLabel, MenuItem, Select,
   Tab, Tabs, TextField, Typography,
 } from '@mui/material'
-import { X, Play, Pause, Stop, ArrowCounterClockwise, Camera, Gear, BookOpen, Users } from '@phosphor-icons/react'
+import { X, Play, Pause, Stop, ArrowCounterClockwise, Camera, Gear, BookOpen, Users, FolderOpen, Download, Chats } from '@phosphor-icons/react'
 
-import { simulationApi, scenariosApi } from '../api/client'
+import { simulationApi, scenariosApi, resultsApi } from '../api/client'
+import { ScenarioDetailDialog } from './ScenarioDetailDialog'
+import { SessionManager } from './SessionManager'
+import { TeacherInteractionPanel } from './TeacherInteractionPanel'
 
 /**
  * 控制台弹窗
@@ -20,9 +23,9 @@ import { simulationApi, scenariosApi } from '../api/client'
  */
 export function RunControlDialog({
   open, onClose, status, settings, onSettingsChange, onSaveSettings,
-  onStart, onPause, onResume, onStop, onRollback, onSnapshot,
+  onStart, onPause, onResume, onStop, onRollback, onSnapshot, onReset,
   speed, onSpeedChange, onSave, llmStatus,
-  autoRunB, onToggleAutoRunB,
+  autoRunB, onToggleAutoRunB, onLoadSession,
 }) {
   const [tab, setTab] = useState(0)
   const [templates, setTemplates] = useState([])
@@ -31,6 +34,11 @@ export function RunControlDialog({
   const [customScenario, setCustomScenario] = useState('')
   const [generating, setGenerating] = useState(false)
   const [llmStats, setLlmStats] = useState(null)
+  const [sessionManagerOpen, setSessionManagerOpen] = useState(false)
+  const [teacherInteractionOpen, setTeacherInteractionOpen] = useState(false)
+  const [scenarioDetailOpen, setScenarioDetailOpen] = useState(false)
+  const [selectedTemplateId, setSelectedTemplateId] = useState(null)
+  const [exporting, setExporting] = useState(false)
 
   const isRunning = status?.status === 'running'
   const isPaused = status?.status === 'paused'
@@ -130,6 +138,8 @@ export function RunControlDialog({
         <Tab label="场景选择" icon={<BookOpen size={16} />} iconPosition="start" />
         <Tab label="参数配置" icon={<Gear size={16} />} iconPosition="start" />
         <Tab label="运行控制" icon={<Play size={16} />} iconPosition="start" />
+        <Tab label="会话管理" icon={<FolderOpen size={16} />} iconPosition="start" />
+        <Tab label="数据导出" icon={<Download size={16} />} iconPosition="start" />
       </Tabs>
 
       <DialogContent sx={{ p: 3 }}>
@@ -165,9 +175,27 @@ export function RunControlDialog({
                     <Typography variant="caption" sx={{ color: 'var(--color-text-muted)', display: 'block', mb: 1 }}>
                       {t.description?.slice(0, 60)}...
                     </Typography>
-                    <Box sx={{ display: 'flex', gap: 0.5 }}>
+                    <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
                       <Chip label={`${t.agent_count} 角色`} size="small" sx={{ fontSize: 10, height: 20 }} />
                       <Chip label={`${t.total_days} 天`} size="small" sx={{ fontSize: 10, height: 20 }} />
+                      <Button
+                        size="small"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setSelectedTemplateId(t.id)
+                          setScenarioDetailOpen(true)
+                        }}
+                        sx={{
+                          ml: 'auto',
+                          fontSize: 10,
+                          textTransform: 'none',
+                          color: 'var(--color-accent)',
+                          minWidth: 'auto',
+                          p: 0,
+                        }}
+                      >
+                        查看详情
+                      </Button>
                     </Box>
                   </Box>
                 ))}
@@ -196,6 +224,71 @@ export function RunControlDialog({
                 </Button>
               </Box>
             </Box>
+
+            {/* AI 增强功能 */}
+            {selectedTemplate && (
+              <Box>
+                <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1.5 }}>AI 增强功能</Typography>
+                <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                  <Button
+                    variant="outlined"
+                    disabled={generating}
+                    onClick={async () => {
+                      setGenerating(true)
+                      try {
+                        const res = await scenariosApi.generateAgents({
+                          template_id: selectedTemplate,
+                          count: 5,
+                          description: '添加新的学生角色',
+                        })
+                        if (res.data) {
+                          setTemplates((prev) => prev.map((t) =>
+                            t.id === selectedTemplate
+                              ? { ...t, agents: [...(t.agents || []), ...(res.data.agents || [])] }
+                              : t
+                          ))
+                        }
+                      } catch (err) {
+                        console.error('Failed to generate agents:', err)
+                      } finally {
+                        setGenerating(false)
+                      }
+                    }}
+                    sx={{ borderRadius: 'var(--radius-md)', textTransform: 'none', fontWeight: 600 }}
+                  >
+                    {generating ? '生成中...' : '添加角色'}
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    disabled={generating}
+                    onClick={async () => {
+                      setGenerating(true)
+                      try {
+                        const res = await scenariosApi.generateEvents({
+                          template_id: selectedTemplate,
+                          count: 5,
+                          description: '添加新的事件',
+                        })
+                        if (res.data) {
+                          setTemplates((prev) => prev.map((t) =>
+                            t.id === selectedTemplate
+                              ? { ...t, events: [...(t.events || []), ...(res.data.events || [])] }
+                              : t
+                          ))
+                        }
+                      } catch (err) {
+                        console.error('Failed to generate events:', err)
+                      } finally {
+                        setGenerating(false)
+                      }
+                    }}
+                    sx={{ borderRadius: 'var(--radius-md)', textTransform: 'none', fontWeight: 600 }}
+                  >
+                    {generating ? '生成中...' : '添加事件'}
+                  </Button>
+                </Box>
+              </Box>
+            )}
           </Box>
         )}
 
@@ -289,6 +382,46 @@ export function RunControlDialog({
                 A 完成后自动运行 B
               </Typography>
             </Box>
+
+            {/* 测试模式 */}
+            <Box sx={{
+              p: 2,
+              borderRadius: 'var(--radius-md)',
+              border: '1px solid var(--color-warning)',
+              bgcolor: 'var(--color-warning-light)',
+            }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 600, color: 'var(--color-warning)' }}>
+                  测试模式
+                </Typography>
+                <Chip label="无需API" size="small" sx={{ height: 18, fontSize: 10, fontWeight: 600 }} />
+              </Box>
+              <Typography variant="caption" sx={{ color: 'var(--color-text-muted)', display: 'block', mb: 1.5 }}>
+                启用测试模式后，将使用本地模拟逻辑生成学生决策，不需要调用大模型 API。适合快速测试和调试。
+              </Typography>
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={async () => {
+                  try {
+                    // 直接发送切换请求
+                    await simulationApi.saveConfig({
+                      llm_request: {
+                        request_type: 'mock'
+                      }
+                    })
+                    
+                    alert('已切换到测试模式')
+                  } catch (err) {
+                    console.error('Failed to toggle test mode:', err)
+                    alert('切换失败: ' + (err.message || '未知错误'))
+                  }
+                }}
+                sx={{ borderRadius: 'var(--radius-md)', textTransform: 'none', fontWeight: 600 }}
+              >
+                启用测试模式
+              </Button>
+            </Box>
           </Box>
         )}
 
@@ -353,6 +486,19 @@ export function RunControlDialog({
                 label="快照"
                 disabled={!isRunning && !isPaused && !isDoneA}
                 onClick={onSnapshot}
+              />
+              <ControlButton
+                icon={<Chats size={18} />}
+                label="教师互动"
+                disabled={!isRunning && !isPaused}
+                onClick={() => setTeacherInteractionOpen(true)}
+              />
+              <ControlButton
+                icon={<ArrowCounterClockwise size={18} />}
+                label="重置"
+                disabled={isRunning || isPaused}
+                onClick={onReset}
+                variant="danger"
               />
             </Box>
 
@@ -428,6 +574,103 @@ export function RunControlDialog({
             </Box>
           </Box>
         )}
+
+        {/* 会话管理 */}
+        {tab === 3 && (
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+            <Box sx={{ textAlign: 'center', py: 4 }}>
+              <Typography variant="body2" sx={{ color: 'var(--color-text-muted)', mb: 2 }}>
+                管理历史仿真会话，支持加载、删除和回放功能
+              </Typography>
+              <Button
+                variant="contained"
+                onClick={() => setSessionManagerOpen(true)}
+                sx={{
+                  borderRadius: 'var(--radius-md)',
+                  textTransform: 'none',
+                  fontWeight: 600,
+                  bgcolor: 'var(--color-accent)',
+                  '&:hover': { bgcolor: 'var(--color-accent-hover)' },
+                }}
+              >
+                打开会话管理器
+              </Button>
+            </Box>
+          </Box>
+        )}
+
+        {/* 数据导出 */}
+        {tab === 4 && (
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+            <Box sx={{ textAlign: 'center', py: 4 }}>
+              <Typography variant="body2" sx={{ color: 'var(--color-text-muted)', mb: 2 }}>
+                导出仿真数据为 Markdown 报告或 JSON 格式
+              </Typography>
+              <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center' }}>
+                <Button
+                  variant="contained"
+                  disabled={exporting}
+                  onClick={async () => {
+                    setExporting(true)
+                    try {
+                      const res = await resultsApi.exportMarkdown()
+                      const url = window.URL.createObjectURL(new Blob([res.data]))
+                      const link = document.createElement('a')
+                      link.href = url
+                      link.setAttribute('download', `report_${new Date().toISOString().slice(0, 10)}.md`)
+                      document.body.appendChild(link)
+                      link.click()
+                      link.remove()
+                      window.URL.revokeObjectURL(url)
+                    } catch (err) {
+                      console.error('Failed to export markdown:', err)
+                    } finally {
+                      setExporting(false)
+                    }
+                  }}
+                  sx={{
+                    borderRadius: 'var(--radius-md)',
+                    textTransform: 'none',
+                    fontWeight: 600,
+                    bgcolor: 'var(--color-accent)',
+                    '&:hover': { bgcolor: 'var(--color-accent-hover)' },
+                  }}
+                >
+                  {exporting ? '导出中...' : '导出 Markdown'}
+                </Button>
+                <Button
+                  variant="outlined"
+                  disabled={exporting}
+                  onClick={async () => {
+                    setExporting(true)
+                    try {
+                      const res = await resultsApi.exportJson()
+                      const url = window.URL.createObjectURL(new Blob([JSON.stringify(res.data, null, 2)]))
+                      const link = document.createElement('a')
+                      link.href = url
+                      link.setAttribute('download', `data_${new Date().toISOString().slice(0, 10)}.json`)
+                      document.body.appendChild(link)
+                      link.click()
+                      link.remove()
+                      window.URL.revokeObjectURL(url)
+                    } catch (err) {
+                      console.error('Failed to export json:', err)
+                    } finally {
+                      setExporting(false)
+                    }
+                  }}
+                  sx={{
+                    borderRadius: 'var(--radius-md)',
+                    textTransform: 'none',
+                    fontWeight: 600,
+                  }}
+                >
+                  {exporting ? '导出中...' : '导出 JSON'}
+                </Button>
+              </Box>
+            </Box>
+          </Box>
+        )}
       </DialogContent>
 
       {/* 底部按钮 */}
@@ -454,6 +697,24 @@ export function RunControlDialog({
           保存并启动
         </Button>
       </Box>
+      <SessionManager
+        open={sessionManagerOpen}
+        onClose={() => setSessionManagerOpen(false)}
+        onLoadSession={onLoadSession}
+      />
+      <TeacherInteractionPanel
+        open={teacherInteractionOpen}
+        onClose={() => setTeacherInteractionOpen(false)}
+      />
+      <ScenarioDetailDialog
+        open={scenarioDetailOpen}
+        onClose={() => setScenarioDetailOpen(false)}
+        templateId={selectedTemplateId}
+        onSelect={(template) => {
+          handleSelectTemplate(template.id)
+          setScenarioDetailOpen(false)
+        }}
+      />
     </Dialog>
   )
 }

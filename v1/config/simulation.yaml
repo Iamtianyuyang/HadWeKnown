@@ -1,5 +1,6 @@
 llm_request:
-  request_type: openai
+  request_type: mock
+  mock_mode: deterministic
   disable_api_under_pytest: true
   allow_openai_under_pytest: false
   api_key: tp-c92rle5j3kxpbph7ww2l3mgvqnemypdtsm0pe1jq745xsk18
@@ -8,7 +9,7 @@ llm_request:
   temperature: 0.8
   max_tokens: 2048
   timeout_seconds: 30
-  max_concurrency: 8
+  max_concurrency: 20
   max_retries: 3
   retry_base_seconds: 0.5
   retry_max_seconds: 4.0
@@ -38,7 +39,7 @@ run:
   end_day: 365
   steps: 365
   rewind_day: 5
-  request_interval_seconds: 0.5
+  request_interval_seconds: 0.0
   rng_seed: 42
   verbose_daily_log: true
   max_students_in_console: null

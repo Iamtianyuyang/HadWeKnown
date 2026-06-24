@@ -11,7 +11,10 @@ import { agentsApi, resultsApi, simulationApi } from '../api/client'
 import { CausalChainCard } from '../components/CausalChainCard'
 import { EventAnnotationCard } from '../components/EventAnnotationCard'
 import { GroupStatsCard } from '../components/GroupStatsCard'
+import { HeatmapCard } from '../components/HeatmapCard'
+import { SankeyChartCard } from '../components/SankeyChartCard'
 import { StudentComparison } from '../components/StudentComparison'
+import { StudentRelationshipGraph } from '../components/StudentRelationshipGraph'
 import { formatScore } from '../utils/format'
 
 /**
@@ -37,9 +40,12 @@ export function AnalyticsPage() {
   const [causalData, setCausalData] = useState({ summary: {}, chains: [] })
   const [groupData, setGroupData] = useState({ groups: [], tier_a: [], tier_b: [] })
   const [keyEventsData, setKeyEventsData] = useState({ events: [], total_count: 0, event_type_counts: {} })
+  const [heatmapData, setHeatmapData] = useState({ students: [], metric: 'score' })
+  const [sankeyData, setSankeyData] = useState({ nodes: [], links: [] })
+  const [relationshipData, setRelationshipData] = useState({ students: [], relationships: [] })
   const [loading, setLoading] = useState(true)
   const [visibleCharts, setVisibleCharts] = useState(new Set([
-    'scoreDist', 'moodAnxiety', 'abCompare', 'abDelta', 'subjects', 'trend', 'tierFlow', 'timelineTrend',
+    'scoreDist', 'moodAnxiety', 'abCompare', 'abDelta', 'subjects', 'trend', 'tierFlow', 'timelineTrend', 'heatmap', 'sankey', 'relationships',
   ]))
 
   useEffect(() => {
@@ -51,12 +57,18 @@ export function AnalyticsPage() {
       resultsApi.getCausalChains(3),
       resultsApi.getGroupStats(),
       resultsApi.getKeyEvents(20),
-    ]).then(([agentsRes, compareRes, replayDaysRes, causalRes, groupRes, eventsRes]) => {
+      simulationApi.getHeatmapData({ metric: 'score' }),
+      resultsApi.getSankey(),
+      agentsApi.getRelationships(),
+    ]).then(([agentsRes, compareRes, replayDaysRes, causalRes, groupRes, eventsRes, heatmapRes, sankeyRes, relationshipsRes]) => {
       setAgents(agentsRes.data || [])
       setCompareData(compareRes.data || { summary: {}, agents: [] })
       setCausalData(causalRes.data || { summary: {}, chains: [] })
       setGroupData(groupRes.data || { groups: [], tier_a: [], tier_b: [] })
       setKeyEventsData(eventsRes.data || { events: [], total_count: 0, event_type_counts: {} })
+      setHeatmapData(heatmapRes.data || { students: [], metric: 'score' })
+      setSankeyData(sankeyRes.data || { nodes: [], links: [] })
+      setRelationshipData(relationshipsRes.data || { students: [], relationships: [] })
 
       // 获取最近 30 天的趋势数据
       const days = (replayDaysRes.data?.days || []).slice(-30)
@@ -226,6 +238,9 @@ export function AnalyticsPage() {
     { key: 'tierFlow', label: '等级分布', icon: <Moon size={14} /> },
     { key: 'timelineTrend', label: '趋势对比', icon: <TrendUp size={14} /> },
     { key: 'studentCompare', label: '学生对比', icon: <Users size={14} /> },
+    { key: 'heatmap', label: '热力图', icon: <ChartLine size={14} /> },
+    { key: 'sankey', label: '流向分析', icon: <TrendUp size={14} /> },
+    { key: 'relationships', label: '关系网络', icon: <Users size={14} /> },
   ]
 
   if (loading) {
@@ -440,6 +455,27 @@ export function AnalyticsPage() {
         {visibleCharts.has('studentCompare') && (
           <Box sx={{ mt: 3 }}>
             <StudentComparison agents={agents} />
+          </Box>
+        )}
+
+        {/* 热力图 */}
+        {visibleCharts.has('heatmap') && (
+          <Box sx={{ mt: 3 }}>
+            <HeatmapCard data={heatmapData} metric="score" title="成绩热力图" />
+          </Box>
+        )}
+
+        {/* Sankey图 */}
+        {visibleCharts.has('sankey') && (
+          <Box sx={{ mt: 3 }}>
+            <SankeyChartCard data={sankeyData} title="学生流向分析" />
+          </Box>
+        )}
+
+        {/* 学生关系图 */}
+        {visibleCharts.has('relationships') && (
+          <Box sx={{ mt: 3 }}>
+            <StudentRelationshipGraph data={relationshipData} title="学生关系网络" />
           </Box>
         )}
 

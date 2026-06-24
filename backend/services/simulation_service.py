@@ -47,10 +47,7 @@ class SimulationService:
         self.replay_service.set_results_store_getter(lambda: self.results_store)
         self.replay_service.set_runtime_getter(lambda: self.runtime)
         self.replay_service.set_config_getter(self.get_public_config)
-        self.controller = SimulationController()
-        self.controller.set_state_ref(self.sim_state)
-        self.controller.set_log_callback(self._push_log)
-
+        
         self.sim_state: dict[str, Any] = {
             "status": "idle",
             "timeline": "A",
@@ -58,6 +55,11 @@ class SimulationService:
             "total_days": 365,
             "total_agents": 0,
         }
+        
+        self.controller = SimulationController()
+        self.controller.set_state_ref(self.sim_state)
+        self.controller.set_log_callback(self._push_log)
+        
         self.current_speed = self.controller.current_speed
         self.pause_flag = self.controller.pause_flag
         self.step_once_budget = self.controller.step_once_budget
@@ -1483,6 +1485,9 @@ class SimulationService:
         self._prepare_replay_dir("A", clear=True)
         self._prepare_replay_dir("B", clear=True)
 
+        # 测试模式下使用最快速度
+        if self.llm and hasattr(self.llm, 'provider') and self.llm.provider == 'mock':
+            self.controller.set_speed('max')
         self.task = asyncio.create_task(self._run_a_flow())
         self._push_log(
             "info",

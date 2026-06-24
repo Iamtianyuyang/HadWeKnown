@@ -26,6 +26,7 @@ export const simulationApi = {
   snapshot: (tag) => api.post('/simulation/snapshot', null, { params: { tag } }),
   saveConfig: (payload) => api.post('/simulation/config', payload),
   setSpeed: (speed) => api.post('/simulation/speed', { speed }),
+  reset: () => api.post('/simulation/reset'),
   getSessions: () => api.get('/simulation/sessions'),
   deleteSession: (sessionId) => api.delete(`/simulation/sessions/${sessionId}`),
   saveCurrentSession: (name) => api.post('/simulation/sessions/save-current', { name }),

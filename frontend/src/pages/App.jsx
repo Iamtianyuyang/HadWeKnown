@@ -109,6 +109,7 @@ export function App() {
     refreshCompare()
   })
   const runSnapshot = () => simulationApi.snapshot(`manual_day_${status?.current_day ?? 0}`).catch(() => null)
+  const runReset = () => simulationApi.reset().then(refreshStatus)
   const changeSpeed = (next) => {
     setSpeed(next)
     simulationApi.setSpeed(next).then(refreshStatus)
@@ -154,6 +155,7 @@ export function App() {
         onStop={runStop}
         onRollback={runRollback}
         onSnapshot={runSnapshot}
+        onReset={runReset}
         speed={speed}
         onSpeedChange={changeSpeed}
         onSave={() => simulationApi.saveCurrentSession(`manual_${new Date().toISOString().slice(0, 16).replace('T', '_')}`)}

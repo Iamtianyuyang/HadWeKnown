@@ -11,7 +11,7 @@ class SimulationController:
     从 SimulationService 中提取。
     """
 
-    SPEED_DELAY = {"normal": 2.0, "fast": 0.5, "max": 0.0}
+    SPEED_DELAY = {"normal": 0.0, "fast": 0.0, "max": 0.0}
 
     def __init__(self) -> None:
         self.current_speed = "normal"

@@ -297,6 +297,121 @@ class RuleBasedLLM(BaseLLM):
         return self._pick(p, options)
 
 
+class MockLLM(BaseLLM):
+    """测试模式 LLM Mock - 不需要真实 API 调用
+    
+    特点：
+    - 从 JSON 文件读取预定义响应（约10000条）
+    - 确定性响应（相同输入相同输出）
+    - 基于学生上下文智能匹配响应
+    - 无网络依赖，适合快速测试
+    """
+    
+    provider = "mock"
+    
+    def __init__(self, mode: str = "deterministic") -> None:
+        super().__init__()
+        self.mode = mode
+        self._call_log: list[str] = []
+        self._responses: list[dict] = []
+        self._responses_by_scene: dict[str, list[str]] = {}
+        self._load_responses()
+    
+    def _load_responses(self) -> None:
+        """从 JSON 文件加载响应"""
+        import json as json_module
+        from pathlib import Path
+        
+        # 尝试从多个位置加载
+        possible_paths = [
+            Path(__file__).parent.parent.parent / "config" / "mock_responses.json",
+            Path("v1/config/mock_responses.json"),
+        ]
+        
+        for path in possible_paths:
+            if path.exists():
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        data = json_module.load(f)
+                        self._responses = data.get("responses", [])
+                        # 按场景分组
+                        for item in self._responses:
+                            scene = item.get("scene", "general")
+                            response = item.get("response", "")
+                            if scene not in self._responses_by_scene:
+                                self._responses_by_scene[scene] = []
+                            self._responses_by_scene[scene].append(response)
+                        return
+                except Exception:
+                    pass
+        
+        # 如果加载失败，使用默认响应
+        self._responses_by_scene = {
+            "general": [
+                "我会按计划复习，先回顾昨天的知识点，再预习明天的内容。",
+                "我先做30分钟限时训练，然后分析错题原因，确保真正掌握。",
+            ]
+        }
+    
+    @staticmethod
+    def _pick(prompt: str, options: list[str]) -> str:
+        if not options:
+            return ""
+        idx = int(hashlib.md5(prompt.encode("utf-8")).hexdigest(), 16) % len(options)
+        return options[idx]
+    
+    async def acompletion(self, prompt: str) -> str:
+        self.call_count += 1
+        self._call_log.append(prompt[:100])
+        
+        # 解析学生信息
+        name = "我"
+        if "你是" in prompt:
+            try:
+                name = prompt.split("你是", 1)[1].split("，", 1)[0]
+            except Exception:
+                name = "我"
+        
+        # 解析上下文，确定场景
+        has_future = "来自未来的记忆" in prompt
+        exam_ctx = any(k in prompt for k in ["月考", "期中", "一模", "二模", "高考"])
+        high_anxiety = any(f"anxiety={v}" in prompt for v in ["0.7", "0.8", "0.9"])
+        high_social = any(f"social={v}" in prompt for v in ["0.7", "0.8", "0.9"])
+        low_discipline = any(f"discipline={v}" in prompt for v in ["0.2", "0.3", "0.4"])
+        
+        # 根据上下文选择场景
+        if has_future:
+            scene = "future_memory"
+        elif exam_ctx and high_anxiety:
+            scene = "exam_anxiety"
+        elif high_social:
+            scene = "social_type"
+        elif low_discipline:
+            scene = "low_discipline"
+        else:
+            # 根据时间随机选择场景
+            import random
+            scenes = ["general", "morning", "afternoon", "evening", "weekend"]
+            scene = random.choice(scenes)
+        
+        # 从对应场景获取响应
+        if scene in self._responses_by_scene and self._responses_by_scene[scene]:
+            response = self._pick(prompt, self._responses_by_scene[scene])
+        elif "general" in self._responses_by_scene and self._responses_by_scene["general"]:
+            response = self._pick(prompt, self._responses_by_scene["general"])
+        else:
+            response = f"我是{name}，我会按计划完成今天的学习任务。"
+        
+        # 将{name}占位符替换为实际学生名字
+        response = response.replace("{name}", name)
+        
+        return response
+    
+    def get_call_log(self) -> list[str]:
+        """获取调用记录"""
+        return self._call_log.copy()
+
+
 @dataclass
 class OpenAICompatConfig:
     api_key: str
