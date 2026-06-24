@@ -52,6 +52,12 @@ async def get_logs(since: int = 0, limit: int = 200, include_debug: bool = False
     return simulation_service.get_logs(since=since, limit=limit, include_debug=include_debug)
 
 
+@router.get("/llm-stats")
+async def get_llm_stats():
+    """获取 LLM 详细统计信息"""
+    return simulation_service.get_llm_stats()
+
+
 @router.get("/day-summary", response_model=DaySummary)
 async def get_day_summary():
     update = simulation_service.latest_day_update or simulation_service.in_progress_day_update

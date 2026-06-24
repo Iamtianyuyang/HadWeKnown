@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import { AppBar, Box, Chip, IconButton, Toolbar, Tooltip, Typography } from '@mui/material'
-import { Gear, Key, Moon, Sun, BookOpen, ChartLine } from '@phosphor-icons/react'
+import { Gear, Key, Moon, Sun, BookOpen, ChartLine, Terminal } from '@phosphor-icons/react'
 
 import { ApiKeyDialog } from './ApiKeyDialog'
 
@@ -10,7 +10,7 @@ import { ApiKeyDialog } from './ApiKeyDialog'
  *
  * 使用 MUI AppBar + Toolbar，自动处理不同分辨率的布局。
  */
-export function TopNavBar({ page, onChangePage, mode, onToggleMode, status, connected, onOpenDrawer, themeMode, onToggleTheme }) {
+export function TopNavBar({ page, onChangePage, mode, onToggleMode, status, connected, onOpenDrawer, themeMode, onToggleTheme, onToggleLogs, logPanelOpen }) {
   const [apiKeyOpen, setApiKeyOpen] = useState(false)
 
   const isRunning = status?.status === 'running'
@@ -152,6 +152,19 @@ export function TopNavBar({ page, onChangePage, mode, onToggleMode, status, conn
           <Tooltip title={themeMode === 'dark' ? '亮色模式' : '暗色模式'}>
             <IconButton size="small" onClick={onToggleTheme} sx={{ color: 'var(--color-text-muted)' }}>
               {themeMode === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+            </IconButton>
+          </Tooltip>
+
+          {/* 日志面板 */}
+          <Tooltip title={logPanelOpen ? '关闭日志' : '打开日志'}>
+            <IconButton
+              size="small"
+              onClick={onToggleLogs}
+              sx={{
+                color: logPanelOpen ? 'var(--color-accent)' : 'var(--color-text-muted)',
+              }}
+            >
+              <Terminal size={18} />
             </IconButton>
           </Tooltip>
 

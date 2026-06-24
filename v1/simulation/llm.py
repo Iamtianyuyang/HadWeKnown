@@ -507,17 +507,21 @@ class OpenAICompatibleLLM(BaseLLM):
         return raw
 
     async def acompletion(self, prompt: str) -> str:
+        request_id = f"req_{id(prompt) & 0xFFFF:04x}"
+        prompt_preview = prompt[:60].replace("\n", " ")
+
         cached = self._cache_get(prompt)
         if cached is not None:
-            logger.debug(f"Cache hit for prompt: {prompt[:80]}...")
+            logger.debug(f"[{request_id}] Cache hit: {prompt_preview}...")
             return cached
 
         # 检查熔断器
         await self.circuit_breaker.acquire()
 
-        # 获取限流令牌
-        if not await self.rate_limiter.acquire(timeout=5.0):
+        # 获取限流令牌（增加超时到 30 秒）
+        if not await self.rate_limiter.acquire(timeout=30.0):
             await self.circuit_breaker.record_failure()
+            logger.warning(f"[{request_id}] Rate limit timeout after 30s, tokens: {self.rate_limiter._tokens:.1f}/{self.rate_limiter.max_tokens}")
             raise RuntimeError("Rate limit exceeded, request timed out waiting for tokens")
 
         # 并发控制
@@ -535,9 +539,8 @@ class OpenAICompatibleLLM(BaseLLM):
                     use_timeout = self._cfg.request_timeout_soft if attempt == 0 else self._cfg.timeout_seconds
 
                     # 日志请求信息
-                    logger.info(f"Sending LLM API request (attempt {attempt + 1}/{max_attempts})")
-                    logger.debug(f"Request details - model: {self._model}, temperature: {self._cfg.temperature}, max_tokens: {self._cfg.max_tokens}, timeout: {use_timeout}s")
-                    logger.debug(f"Prompt: {prompt}")
+                    logger.info(f"[{request_id}] LLM request attempt {attempt + 1}/{max_attempts} model={self._model} prompt={prompt_preview}...")
+                    logger.debug(f"[{request_id}] Request details - temperature: {self._cfg.temperature}, max_tokens: {self._cfg.max_tokens}, timeout: {use_timeout}s")
 
                     # 使用 OpenAI 客户端调用
                     resp = await asyncio.wait_for(
@@ -554,7 +557,7 @@ class OpenAICompatibleLLM(BaseLLM):
                     latency = time.perf_counter() - start
 
                     # 日志响应信息
-                    logger.info(f"LLM API response received (latency: {latency:.2f}s)")
+                    logger.info(f"[{request_id}] LLM response OK latency={latency:.2f}s")
 
                     # Check finish_reason
                     finish_reason = None
@@ -582,31 +585,32 @@ class OpenAICompatibleLLM(BaseLLM):
                         if isinstance(msg_dict.get('content'), str):
                             content = msg_dict.get('content', '')
                     content = self._extract_wrapped_content(str(content or "").strip())
-                    logger.debug(f"Response content: {content}")
+                    logger.debug(f"[{request_id}] Response content: {content[:100]}...")
 
                     if not content:
-                        logger.warning("Empty response from LLM")
+                        logger.warning(f"[{request_id}] Empty response from LLM")
                         raise RuntimeError("empty response from LLM")
 
                     self.call_count += 1
                     self.total_latency_seconds += latency
                     self._cache_set(prompt, content)
                     await self.circuit_breaker.record_success()
+                    logger.info(f"[{request_id}] LLM call complete, latency={latency:.2f}s, content_len={len(content)}")
                     return content
 
                 except asyncio.TimeoutError:
                     # 软超时，记录但可以重试
                     self.total_latency_seconds += time.perf_counter() - start
                     last_exc = RuntimeError(f"Request soft timeout after {use_timeout}s")
-                    logger.warning(f"Timeout (attempt {attempt + 1}/{max_attempts}): {last_exc}")
+                    logger.warning(f"[{request_id}] Timeout attempt {attempt + 1}/{max_attempts}: {last_exc}")
                     if attempt >= max_attempts - 1:
                         break
-                    logger.debug(f"Retrying after timeout...")
+                    logger.debug(f"[{request_id}] Retrying after timeout...")
 
                 except Exception as exc:  # pragma: no cover
                     self.total_latency_seconds += time.perf_counter() - start
                     last_exc = exc
-                    logger.warning(f"Error (attempt {attempt + 1}/{max_attempts}): {exc}")
+                    logger.warning(f"[{request_id}] Error attempt {attempt + 1}/{max_attempts}: {exc}")
                     if attempt >= max_attempts - 1 or not self._is_retryable(exc):
                         break
 
@@ -616,10 +620,10 @@ class OpenAICompatibleLLM(BaseLLM):
                     if status_code == 429:
                         # 限流错误，使用更长的退避时间
                         backoff = min(
-                            30.0,  # 最大 30 秒
+                            60.0,  # 最大 60 秒
                             float(self._cfg.retry_base_seconds) * (2.0 ** attempt),
                         )
-                        logger.debug(f"Rate limited (429), using longer backoff: {backoff:.2f}s")
+                        logger.warning(f"[{request_id}] Rate limited (429), backoff: {backoff:.1f}s")
                     else:
                         backoff = min(
                             float(self._cfg.retry_max_seconds),
@@ -628,15 +632,15 @@ class OpenAICompatibleLLM(BaseLLM):
                     # 更小的抖动范围
                     jitter = random.uniform(0, backoff * 0.1)
                     wait_time = backoff + jitter
-                    logger.debug(f"Retrying in {wait_time:.2f}s...")
+                    logger.debug(f"[{request_id}] Retrying in {wait_time:.2f}s...")
                     await asyncio.sleep(wait_time)
 
             # 所有重试都失败
             await self.circuit_breaker.record_failure()
-            logger.error(f"All {max_attempts} attempts failed. Last error: {last_exc}")
+            logger.error(f"[{request_id}] All {max_attempts} attempts failed. Last error: {last_exc}")
             if last_exc is not None:
                 raise last_exc
-            raise RuntimeError("LLM request failed unexpectedly")
+            raise RuntimeError(f"[{request_id}] LLM request failed unexpectedly")
 
         finally:
             if self._concurrency_semaphore:

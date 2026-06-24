@@ -52,6 +52,14 @@ node_modules/
 .superpowers/
 docs/
 
+# Agent Skills
+skills/
+agents/
+references/
+commands/
+scripts/
+.opencode/
+
 # Environment variables
 .env
 

@@ -4,7 +4,7 @@ import { Box, Chip, Dialog, DialogContent, DialogTitle, IconButton, Typography }
 import { X, TrendUp, TrendDown, Brain, Moon, BookOpen, Users } from '@phosphor-icons/react'
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
 
-import { agentsApi, resultsApi } from '../api/client'
+import { agentsApi, resultsApi, simulationApi } from '../api/client'
 import { BentoGrid, BentoCard } from '../components/BentoGrid'
 import { DayStoryCard } from '../components/DayStoryCard'
 import { ClassOverviewCard } from '../components/ClassOverviewCard'
@@ -32,32 +32,51 @@ export function StoryPage() {
   const [agentHistory, setAgentHistory] = useState({ A: [], B: [] })
   const [filter, setFilter] = useState('all')
   const [timeline, setTimeline] = useState('A')  // 'A' 或 'B'
+  const [simStatus, setSimStatus] = useState(null)
+  const [timelineBAvailable, setTimelineBAvailable] = useState(false)
 
   // 获取数据
   useEffect(() => {
     setLoading(true)
     Promise.all([
       agentsApi.list(),
-      resultsApi.getCompare(),
-    ]).then(([agentsRes, compareRes]) => {
-      // 当前数据（Timeline A）
-      setAgentsA(agentsRes.data || [])
-      setCompareData(compareRes.data || { summary: {}, agents: [] })
+      simulationApi.getStatus(),
+    ]).then(([agentsRes, statusRes]) => {
+      const status = statusRes.data || {}
+      setSimStatus(status)
 
-      // 为 Timeline B 生成模拟数据（基于对比数据）
-      const agents = agentsRes.data || []
-      const compare = compareRes.data?.agents || []
-      const agentsBData = agents.map((agent) => {
-        const cmp = compare.find((c) => c.agent_id === agent.id)
-        return {
-          ...agent,
-          score: cmp?.score_b || agent.score,
-          score_delta: cmp?.score_delta || 0,
-          had_future_memory: true,
-          mood: Math.min(1, Math.max(0, (agent.mood || 0.5) + (cmp?.mood_average_delta || 0))),
-        }
-      })
-      setAgentsB(agentsBData)
+      // Timeline A 数据（当前学生状态）
+      setAgentsA(agentsRes.data || [])
+
+      // 检查 Timeline B 是否可用
+      const isDoneAll = status.status === 'done'
+      const isDoneA = status.status === 'done_a'
+      setTimelineBAvailable(isDoneAll || isDoneA)
+
+      // 只有仿真完成时才获取对比数据
+      if (isDoneAll || isDoneA) {
+        resultsApi.getCompare().then((compareRes) => {
+          const compare = compareRes.data?.agents || []
+          setCompareData(compareRes.data || { summary: {}, agents: [] })
+
+          // 生成 Timeline B 数据
+          const agents = agentsRes.data || []
+          const agentsBData = agents.map((agent) => {
+            const cmp = compare.find((c) => c.agent_id === agent.id)
+            return {
+              ...agent,
+              score: cmp?.score_b || agent.score,
+              score_delta: cmp?.score_delta || 0,
+              had_future_memory: true,
+              mood: Math.min(1, Math.max(0, (agent.mood || 0.5) + (cmp?.mood_average_delta || 0))),
+            }
+          })
+          setAgentsB(agentsBData)
+        }).catch(() => {})
+      } else {
+        setAgentsB([])
+        setCompareData({ summary: {}, agents: [] })
+      }
 
       setLoading(false)
     }).catch(() => setLoading(false))
@@ -166,27 +185,31 @@ export function StoryPage() {
           {/* Timeline 切换 + 过滤器 */}
           <Box sx={{ display: 'flex', gap: 1 }}>
             {/* Timeline 切换 */}
-            {['A', 'B'].map((tl) => (
-              <Chip
-                key={tl}
-                label={`Timeline ${tl}`}
-                size="small"
-                onClick={() => setTimeline(tl)}
-                sx={{
-                  cursor: 'pointer',
-                  bgcolor: timeline === tl
-                    ? (tl === 'A' ? 'var(--color-timeline-a)' : 'var(--color-timeline-b)')
-                    : 'var(--color-surface-muted)',
-                  color: timeline === tl ? '#fff' : 'var(--color-text-muted)',
-                  fontWeight: 600,
-                  '&:hover': {
+            {['A', 'B'].map((tl) => {
+              const isAvailable = tl === 'A' || timelineBAvailable
+              return (
+                <Chip
+                  key={tl}
+                  label={`Timeline ${tl}${!isAvailable ? ' (未开始)' : ''}`}
+                  size="small"
+                  onClick={() => isAvailable && setTimeline(tl)}
+                  sx={{
+                    cursor: isAvailable ? 'pointer' : 'not-allowed',
                     bgcolor: timeline === tl
                       ? (tl === 'A' ? 'var(--color-timeline-a)' : 'var(--color-timeline-b)')
-                      : 'var(--color-border)',
-                  },
-                }}
-              />
-            ))}
+                      : 'var(--color-surface-muted)',
+                    color: timeline === tl ? '#fff' : 'var(--color-text-muted)',
+                    fontWeight: 600,
+                    opacity: isAvailable ? 1 : 0.5,
+                    '&:hover': {
+                      bgcolor: timeline === tl
+                        ? (tl === 'A' ? 'var(--color-timeline-a)' : 'var(--color-timeline-b)')
+                        : isAvailable ? 'var(--color-border)' : 'var(--color-surface-muted)',
+                    },
+                  }}
+                />
+              )
+            })}
 
             {/* 分隔线 */}
             <Box sx={{ width: 1, height: 24, bgcolor: 'var(--color-border)', alignSelf: 'center' }} />
@@ -262,6 +285,7 @@ export function StoryPage() {
         agent={selectedAgent}
         history={agentHistory}
         compareData={compareData}
+        timelineBAvailable={timelineBAvailable}
         onClose={() => setSelectedAgent(null)}
       />
     </Box>
@@ -272,7 +296,7 @@ export function StoryPage() {
 /**
  * 学生详情弹窗
  */
-function StudentDetailDialog({ open, agent, history, compareData, onClose }) {
+function StudentDetailDialog({ open, agent, history, compareData, timelineBAvailable, onClose }) {
   if (!agent) return null
 
   const agentCompare = compareData?.agents?.find((a) => a.agent_id === agent.id)
@@ -327,7 +351,7 @@ function StudentDetailDialog({ open, agent, history, compareData, onClose }) {
 
       <DialogContent sx={{ p: 3 }}>
         {/* A/B 对比 */}
-        {agentCompare && (
+        {agentCompare ? (
           <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2, mb: 3 }}>
             <CompareCard
               label="Timeline A"
@@ -345,10 +369,21 @@ function StudentDetailDialog({ open, agent, history, compareData, onClose }) {
               note="有未来记忆"
             />
           </Box>
+        ) : (
+          <Box sx={{
+            p: 2, mb: 3, borderRadius: 'var(--radius-md)',
+            bgcolor: 'var(--color-surface-muted)',
+            border: '1px solid var(--color-border-light)',
+            textAlign: 'center',
+          }}>
+            <Typography variant="body2" sx={{ color: 'var(--color-text-muted)' }}>
+              Timeline B 尚未开始运行
+            </Typography>
+          </Box>
         )}
 
         {/* 成绩曲线 */}
-        {chartData.length > 0 && (
+        {chartData.length > 0 && timelineBAvailable && (
           <Box sx={{ mb: 3 }}>
             <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>成绩趋势</Typography>
             <Box sx={{ width: '100%', height: 200 }}>

@@ -30,6 +30,7 @@ export function RunControlDialog({
   const [agentCount, setAgentCount] = useState(20)
   const [customScenario, setCustomScenario] = useState('')
   const [generating, setGenerating] = useState(false)
+  const [llmStats, setLlmStats] = useState(null)
 
   const isRunning = status?.status === 'running'
   const isPaused = status?.status === 'paused'
@@ -43,6 +44,19 @@ export function RunControlDialog({
       setTemplates(r.data || [])
     }).catch(() => {})
   }, [open])
+
+  // 定期获取 LLM 统计
+  useEffect(() => {
+    if (!open) return
+    const fetchStats = () => {
+      simulationApi.getLlmStats().then((r) => {
+        setLlmStats(r.data)
+      }).catch(() => {})
+    }
+    fetchStats()
+    const interval = setInterval(fetchStats, 3000)
+    return () => clearInterval(interval)
+  }, [open, isRunning])
 
   // 选择模板
   const handleSelectTemplate = (templateId) => {
@@ -380,11 +394,37 @@ export function RunControlDialog({
                 LLM 状态
               </Typography>
               <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 1 }}>
-                <StatMini label="请求次数" value={llmStatus?.total_requests ?? 0} />
-                <StatMini label="错误次数" value={llmStatus?.errors ?? 0} />
-                <StatMini label="缓存命中" value={llmStatus?.cache_used ?? 0} />
-                <StatMini label="平均延迟" value={`${llmStatus?.avg_latency ?? '-'}s`} />
+                <StatMini label="请求次数" value={llmStats?.calls_total ?? llmStatus?.total_requests ?? 0} />
+                <StatMini label="错误次数" value={llmStats?.errors_total ?? llmStatus?.errors ?? 0} />
+                <StatMini label="缓存命中" value={llmStats?.cache_hits_total ?? llmStatus?.cache_used ?? 0} />
+                <StatMini label="平均延迟" value={`${llmStats?.avg_latency ?? llmStatus?.avg_latency ?? '-'}s`} />
               </Box>
+              {llmStats?.rate_limiter && (
+                <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px solid var(--color-border)' }}>
+                  <Typography variant="caption" sx={{ color: 'var(--color-text-muted)', display: 'block', mb: 0.5 }}>
+                    限流器
+                  </Typography>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
+                    <StatMini label="令牌数" value={`${llmStats.rate_limiter.current_tokens}/${llmStats.rate_limiter.max_tokens}`} />
+                    <StatMini label="补充速率" value={`${llmStats.rate_limiter.refill_rate}/s`} />
+                    <StatMini label="Provider" value={llmStats?.provider ?? '-'} />
+                  </Box>
+                </Box>
+              )}
+              {llmStats?.circuit_breaker && (
+                <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px solid var(--color-border)' }}>
+                  <Typography variant="caption" sx={{ color: 'var(--color-text-muted)', display: 'block', mb: 0.5 }}>
+                    熔断器
+                  </Typography>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 1 }}>
+                    <StatMini
+                      label="状态"
+                      value={llmStats.circuit_breaker.state === 'closed' ? '正常' : llmStats.circuit_breaker.state === 'open' ? '熔断' : '试探'}
+                    />
+                    <StatMini label="失败次数" value={`${llmStats.circuit_breaker.failure_count}/${llmStats.circuit_breaker.failure_threshold}`} />
+                  </Box>
+                </Box>
+              )}
             </Box>
           </Box>
         )}

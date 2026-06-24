@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Box } from '@mui/material'
 
 import { resultsApi, simulationApi } from '../api/client'
+import { LogPanel } from '../components/LogPanel'
 import { RunControlDialog } from '../components/RunControlDialog'
 import { TopNavBar } from '../components/TopNavBar'
 import { useMode } from '../hooks/useMode'
@@ -15,6 +16,7 @@ export function App() {
   const { mode, toggleMode } = useMode()
   const [page, setPage] = useState('story')
   const [themeMode, setThemeMode] = useState(getMode())
+  const [logPanelOpen, setLogPanelOpen] = useState(false)
 
   const handleToggleTheme = () => {
     toggleThemeMode()
@@ -136,6 +138,8 @@ export function App() {
         onOpenDrawer={() => setControlDrawerOpen(true)}
         themeMode={themeMode}
         onToggleTheme={handleToggleTheme}
+        onToggleLogs={() => setLogPanelOpen(!logPanelOpen)}
+        logPanelOpen={logPanelOpen}
       />
       <RunControlDialog
         open={controlDrawerOpen}
@@ -154,11 +158,12 @@ export function App() {
         onSpeedChange={changeSpeed}
         onSave={() => simulationApi.saveCurrentSession(`manual_${new Date().toISOString().slice(0, 16).replace('T', '_')}`)}
         llmStatus={status?.llm || {}}
-        onOpenLogs={() => {}}
+        onOpenLogs={() => setLogPanelOpen(true)}
         autoRunB={autoRunB}
         onToggleAutoRunB={() => setAutoRunB((v) => !v)}
       />
       {currentView}
+      <LogPanel open={logPanelOpen} onClose={() => setLogPanelOpen(false)} />
     </Box>
   )
 }
