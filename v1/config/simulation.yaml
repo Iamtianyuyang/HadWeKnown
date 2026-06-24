@@ -35,7 +35,7 @@ environment:
 run:
   start_date: '2024-08-01'
   start_day: 0
-  end_day: 10
+  end_day: 365
   steps: 365
   rewind_day: 5
   request_interval_seconds: 0.5
