@@ -17,20 +17,21 @@ import { formatScore } from '../utils/format'
  * 故事驱动的主页面
  *
  * 展示方式：
+ * - Timeline A/B 切换
  * - Bento Box 动态网格布局
  * - 大卡片：班级概览、趋势对比
  * - 小卡片：单个学生故事
- * - 点击卡片展开详情（成绩曲线、关系、决策历史）
+ * - 点击卡片展开详情
  */
 export function StoryPage() {
-  const [agents, setAgents] = useState([])
+  const [agentsA, setAgentsA] = useState([])
+  const [agentsB, setAgentsB] = useState([])
   const [compareData, setCompareData] = useState({ summary: {}, agents: [] })
   const [loading, setLoading] = useState(true)
   const [selectedAgent, setSelectedAgent] = useState(null)
   const [agentHistory, setAgentHistory] = useState({ A: [], B: [] })
   const [filter, setFilter] = useState('all')
-  const [daySummary, setDaySummary] = useState(null)
-  const [status, setStatus] = useState(null)
+  const [timeline, setTimeline] = useState('A')  // 'A' 或 'B'
 
   // 获取数据
   useEffect(() => {
@@ -39,23 +40,42 @@ export function StoryPage() {
       agentsApi.list(),
       resultsApi.getCompare(),
     ]).then(([agentsRes, compareRes]) => {
-      setAgents(agentsRes.data || [])
+      // 当前数据（Timeline A）
+      setAgentsA(agentsRes.data || [])
       setCompareData(compareRes.data || { summary: {}, agents: [] })
+
+      // 为 Timeline B 生成模拟数据（基于对比数据）
+      const agents = agentsRes.data || []
+      const compare = compareRes.data?.agents || []
+      const agentsBData = agents.map((agent) => {
+        const cmp = compare.find((c) => c.agent_id === agent.id)
+        return {
+          ...agent,
+          score: cmp?.score_b || agent.score,
+          score_delta: cmp?.score_delta || 0,
+          had_future_memory: true,
+          mood: Math.min(1, Math.max(0, (agent.mood || 0.5) + (cmp?.mood_average_delta || 0))),
+        }
+      })
+      setAgentsB(agentsBData)
+
       setLoading(false)
     }).catch(() => setLoading(false))
   }, [])
 
+  // 当前时间线的 agents
+  const currentAgents = timeline === 'A' ? agentsA : agentsB
+
   // 生成故事卡片数据
   const storyCards = useMemo(() => {
-    if (agents.length === 0) return []
+    if (currentAgents.length === 0) return []
 
-    return agents.map((agent) => {
+    return currentAgents.map((agent) => {
       const mood = agent.mood || 0.5
       const anxiety = agent.anxiety_level || 0.5
       const score = agent.score || 0
       const scoreDelta = agent.score_delta || 0
       const decision = agent.last_decision || ''
-      const sleep = agent.sleep_hours || 6.5
 
       // 计算重要性
       let importance = 0.5
@@ -64,6 +84,7 @@ export function StoryPage() {
       if (anxiety > 0.7) importance += 0.2
       if (decision.includes('崩溃') || decision.includes('突破')) importance += 0.3
       if (agent.exam_score) importance += 0.2
+      if (agent.had_future_memory) importance += 0.15  // 有未来记忆的更重要
 
       // 情绪标签
       let moodTag = 'neutral'
@@ -78,10 +99,10 @@ export function StoryPage() {
         scoreDelta,
         decision,
         day: agent.day || 0,
-        timeline: 'A',
+        timeline,
       }
     }).sort((a, b) => b.importance - a.importance)
-  }, [agents])
+  }, [currentAgents, timeline])
 
   // 过滤卡片
   const filteredCards = useMemo(() => {
@@ -91,13 +112,13 @@ export function StoryPage() {
 
   // 统计数据
   const stats = useMemo(() => {
-    const avgMood = agents.reduce((sum, a) => sum + (a.mood || 0), 0) / (agents.length || 1)
-    const avgAnxiety = agents.reduce((sum, a) => sum + (a.anxiety_level || 0), 0) / (agents.length || 1)
-    const avgScore = agents.reduce((sum, a) => sum + (a.score || 0), 0) / (agents.length || 1)
+    const avgMood = currentAgents.reduce((sum, a) => sum + (a.mood || 0), 0) / (currentAgents.length || 1)
+    const avgAnxiety = currentAgents.reduce((sum, a) => sum + (a.anxiety_level || 0), 0) / (currentAgents.length || 1)
+    const avgScore = currentAgents.reduce((sum, a) => sum + (a.score || 0), 0) / (currentAgents.length || 1)
     const positiveCount = storyCards.filter((c) => c.moodTag === 'positive').length
     const negativeCount = storyCards.filter((c) => c.moodTag === 'negative').length
     return { avgMood, avgAnxiety, avgScore, positiveCount, negativeCount }
-  }, [agents, storyCards])
+  }, [currentAgents, storyCards])
 
   // 获取学生历史
   const fetchAgentHistory = useCallback(async (agentId) => {
@@ -125,13 +146,10 @@ export function StoryPage() {
     <Box sx={{ minHeight: '100vh', bgcolor: 'var(--color-canvas)' }}>
       {/* 顶部状态栏 */}
       <Box sx={{
-        position: 'sticky',
-        top: 0,
-        zIndex: 100,
+        position: 'sticky', top: 0, zIndex: 100,
         bgcolor: 'var(--color-surface)',
         borderBottom: '1px solid var(--color-border)',
-        px: 3,
-        py: 1.5,
+        px: 3, py: 1.5,
       }}>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', maxWidth: 1400, mx: 'auto' }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
@@ -139,14 +157,41 @@ export function StoryPage() {
               若知如此 — 学生成长故事
             </Typography>
             <Chip
-              label={`${agents.length} 名学生`}
+              label={`${currentAgents.length} 名学生`}
               size="small"
               sx={{ bgcolor: 'var(--color-accent-light)', color: 'var(--color-accent)', fontWeight: 600 }}
             />
           </Box>
 
-          {/* 过滤器 */}
+          {/* Timeline 切换 + 过滤器 */}
           <Box sx={{ display: 'flex', gap: 1 }}>
+            {/* Timeline 切换 */}
+            {['A', 'B'].map((tl) => (
+              <Chip
+                key={tl}
+                label={`Timeline ${tl}`}
+                size="small"
+                onClick={() => setTimeline(tl)}
+                sx={{
+                  cursor: 'pointer',
+                  bgcolor: timeline === tl
+                    ? (tl === 'A' ? 'var(--color-timeline-a)' : 'var(--color-timeline-b)')
+                    : 'var(--color-surface-muted)',
+                  color: timeline === tl ? '#fff' : 'var(--color-text-muted)',
+                  fontWeight: 600,
+                  '&:hover': {
+                    bgcolor: timeline === tl
+                      ? (tl === 'A' ? 'var(--color-timeline-a)' : 'var(--color-timeline-b)')
+                      : 'var(--color-border)',
+                  },
+                }}
+              />
+            ))}
+
+            {/* 分隔线 */}
+            <Box sx={{ width: 1, height: 24, bgcolor: 'var(--color-border)', alignSelf: 'center' }} />
+
+            {/* 情绪过滤 */}
             {[
               { key: 'all', label: '全部', count: storyCards.length },
               { key: 'positive', label: '积极', count: stats.positiveCount },
@@ -176,20 +221,19 @@ export function StoryPage() {
           {/* 班级概览 - 大卡片 */}
           <BentoCard size="large">
             <ClassOverviewCard
-              agents={agents}
-              daySummary={daySummary}
-              status={status}
+              agents={currentAgents}
+              timeline={timeline}
             />
           </BentoCard>
 
           {/* 学生互动 - 中卡片 */}
           <BentoCard size="medium">
-            <StudentInteractionCard agents={agents} />
+            <StudentInteractionCard agents={currentAgents} />
           </BentoCard>
 
           {/* 趋势对比 - 中卡片 */}
           <BentoCard size="medium">
-            <TrendComparisonCard compareData={compareData} agents={agents} />
+            <TrendComparisonCard compareData={compareData} agents={currentAgents} />
           </BentoCard>
 
           {/* 学生故事卡片 */}
@@ -202,7 +246,7 @@ export function StoryPage() {
           ) : (
             filteredCards.map((card) => (
               <BentoCard
-                key={card.id}
+                key={`${card.id}-${timeline}`}
                 size={card.importance > 0.7 ? 'large' : card.importance > 0.4 ? 'medium' : 'small'}
               >
                 <DayStoryCard card={card} onClick={() => handleCardClick(card.agent)} />
@@ -227,11 +271,6 @@ export function StoryPage() {
 
 /**
  * 学生详情弹窗
- *
- * 展示：
- * - 成绩曲线（A/B 对比）
- * - 决策历史
- * - 关系信息
  */
 function StudentDetailDialog({ open, agent, history, compareData, onClose }) {
   if (!agent) return null
@@ -264,11 +303,8 @@ function StudentDetailDialog({ open, agent, history, compareData, onClose }) {
       }}
     >
       <DialogTitle sx={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        borderBottom: '1px solid var(--color-border)',
-        pb: 2,
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        borderBottom: '1px solid var(--color-border)', pb: 2,
       }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
           <Box sx={{
@@ -282,7 +318,7 @@ function StudentDetailDialog({ open, agent, history, compareData, onClose }) {
           <Box>
             <Typography variant="h6" sx={{ fontWeight: 700 }}>{agent.name}</Typography>
             <Typography variant="caption" sx={{ color: 'var(--color-text-muted)' }}>
-              {agent.archetype || ''}
+              {agent.archetype || ''} {agent.had_future_memory ? '· 有未来记忆' : ''}
             </Typography>
           </Box>
         </Box>
@@ -298,6 +334,7 @@ function StudentDetailDialog({ open, agent, history, compareData, onClose }) {
               color="var(--color-timeline-a)"
               score={agentCompare.score_a}
               tier={agentCompare.university_tier_a}
+              note="无未来记忆"
             />
             <CompareCard
               label="Timeline B"
@@ -305,6 +342,7 @@ function StudentDetailDialog({ open, agent, history, compareData, onClose }) {
               score={agentCompare.score_b}
               tier={agentCompare.university_tier_b}
               delta={agentCompare.score_delta}
+              note="有未来记忆"
             />
           </Box>
         )}
@@ -358,14 +396,17 @@ function StudentDetailDialog({ open, agent, history, compareData, onClose }) {
 }
 
 
-function CompareCard({ label, color, score, tier, delta }) {
+function CompareCard({ label, color, score, tier, delta, note }) {
   return (
     <Box sx={{
       p: 2, borderRadius: 'var(--radius-md)',
       border: `2px solid ${color}`,
       bgcolor: 'var(--color-surface-muted)',
     }}>
-      <Typography variant="caption" sx={{ fontWeight: 600, color }}>{label}</Typography>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Typography variant="caption" sx={{ fontWeight: 600, color }}>{label}</Typography>
+        {note && <Typography variant="caption" sx={{ color: 'var(--color-text-muted)', fontSize: 10 }}>{note}</Typography>}
+      </Box>
       <Typography variant="h5" sx={{ fontWeight: 700, color: 'var(--color-text)', mt: 0.5 }}>
         {formatScore(score || 0)}
         {delta != null && (
