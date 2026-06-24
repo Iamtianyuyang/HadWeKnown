@@ -124,6 +124,7 @@ class TestSimulationEngine:
         mock_env.apply_rest_effects = MagicMock()
         mock_env.get_context = AsyncMock(return_value="test context")
         mock_env.roll_events = MagicMock()
+        mock_env.total_days = 365
 
         # 运行一天
         rows = await engine.run_day(
