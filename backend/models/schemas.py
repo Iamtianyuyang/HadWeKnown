@@ -167,3 +167,36 @@ class CausalChainResponse(BaseModel):
     summary: dict
     chains: list[CausalChainResult]
     methodology: str
+
+
+class GroupStatsResult(BaseModel):
+    tier: str
+    count: int
+    avg_score: float
+    avg_mood: float
+    avg_anxiety: float
+    avg_sleep: float
+    avg_study: float
+
+
+class GroupComparisonResponse(BaseModel):
+    groups: list[dict]
+    tier_a: list[GroupStatsResult]
+    tier_b: list[GroupStatsResult]
+
+
+class KeyEventResult(BaseModel):
+    agent_id: str
+    agent_name: str
+    day: int
+    event_type: str
+    severity: float
+    description: str
+    metric_before: float
+    metric_after: float
+
+
+class KeyEventsResponse(BaseModel):
+    events: list[KeyEventResult]
+    total_count: int
+    event_type_counts: dict[str, int]

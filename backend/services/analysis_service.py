@@ -5,7 +5,9 @@ from pathlib import Path
 
 from v1.analysis.causal_chain import CausalChain, extract_causal_chains
 from v1.analysis.compare import compare_timelines
+from v1.analysis.event_detector import detect_key_events
 from v1.analysis.export import export_json, export_markdown
+from v1.analysis.group_stats import get_group_comparison
 
 
 class AnalysisService:
@@ -70,6 +72,42 @@ class AnalysisService:
         regrets = json.loads(regrets_path.read_text(encoding="utf-8")) if regrets_path.exists() else {}
 
         return extract_causal_chains(a_data.get("daily", []), b_data.get("daily", []), regrets, top_n=3)
+
+    def get_group_comparison(self) -> dict:
+        timeline_a = self.output_dir / "timeline_a" / "results.json"
+        timeline_b = self.output_dir / "timeline_b" / "results.json"
+
+        if not timeline_a.exists() or not timeline_b.exists():
+            return {"groups": [], "tier_a": [], "tier_b": []}
+
+        a_data = json.loads(timeline_a.read_text(encoding="utf-8"))
+        b_data = json.loads(timeline_b.read_text(encoding="utf-8"))
+
+        return get_group_comparison(
+            a_data.get("final", []),
+            b_data.get("final", []),
+            a_data.get("daily", []),
+            b_data.get("daily", []),
+        )
+
+    def get_key_events(self, top_n: int = 20) -> dict:
+        timeline_a = self.output_dir / "timeline_a" / "results.json"
+
+        if not timeline_a.exists():
+            return {"events": [], "total_count": 0, "event_type_counts": {}}
+
+        a_data = json.loads(timeline_a.read_text(encoding="utf-8"))
+        events = detect_key_events(a_data.get("daily", []))
+
+        type_counts = {}
+        for e in events:
+            type_counts[e.event_type] = type_counts.get(e.event_type, 0) + 1
+
+        return {
+            "events": [e.to_dict() for e in events[:top_n]],
+            "total_count": len(events),
+            "event_type_counts": type_counts,
+        }
 
     def get_sankey_data(self) -> dict:
         comparison = self.generate_comparison()

@@ -41,6 +41,16 @@ async def export_json():
     return data
 
 
+@router.get("/group-stats")
+async def get_group_stats():
+    return analysis_service.get_group_comparison()
+
+
+@router.get("/key-events")
+async def get_key_events(top_n: int = 20):
+    return analysis_service.get_key_events(top_n=top_n)
+
+
 @router.get("/agents/{agent_id}/timeline")
 async def get_agent_timeline(agent_id: str):
     return analysis_service.get_agent_timeline(agent_id)

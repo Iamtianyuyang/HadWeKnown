@@ -9,6 +9,8 @@ import {
 
 import { agentsApi, resultsApi, simulationApi } from '../api/client'
 import { CausalChainCard } from '../components/CausalChainCard'
+import { EventAnnotationCard } from '../components/EventAnnotationCard'
+import { GroupStatsCard } from '../components/GroupStatsCard'
 import { StudentComparison } from '../components/StudentComparison'
 import { formatScore } from '../utils/format'
 
@@ -33,6 +35,8 @@ export function AnalyticsPage() {
   const [compareData, setCompareData] = useState({ summary: {}, agents: [] })
   const [timelineData, setTimelineData] = useState({ A: [], B: [] })
   const [causalData, setCausalData] = useState({ summary: {}, chains: [] })
+  const [groupData, setGroupData] = useState({ groups: [], tier_a: [], tier_b: [] })
+  const [keyEventsData, setKeyEventsData] = useState({ events: [], total_count: 0, event_type_counts: {} })
   const [loading, setLoading] = useState(true)
   const [visibleCharts, setVisibleCharts] = useState(new Set([
     'scoreDist', 'moodAnxiety', 'abCompare', 'abDelta', 'subjects', 'trend', 'tierFlow', 'timelineTrend',
@@ -45,10 +49,14 @@ export function AnalyticsPage() {
       resultsApi.getCompare(),
       resultsApi.getReplayDays('A'),
       resultsApi.getCausalChains(3),
-    ]).then(([agentsRes, compareRes, replayDaysRes, causalRes]) => {
+      resultsApi.getGroupStats(),
+      resultsApi.getKeyEvents(20),
+    ]).then(([agentsRes, compareRes, replayDaysRes, causalRes, groupRes, eventsRes]) => {
       setAgents(agentsRes.data || [])
       setCompareData(compareRes.data || { summary: {}, agents: [] })
       setCausalData(causalRes.data || { summary: {}, chains: [] })
+      setGroupData(groupRes.data || { groups: [], tier_a: [], tier_b: [] })
+      setKeyEventsData(eventsRes.data || { events: [], total_count: 0, event_type_counts: {} })
 
       // 获取最近 30 天的趋势数据
       const days = (replayDaysRes.data?.days || []).slice(-30)
@@ -457,6 +465,50 @@ export function AnalyticsPage() {
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
               {causalData.chains.map((chain, i) => (
                 <CausalChainCard key={chain.agent_id} chain={chain} index={i} />
+              ))}
+            </Box>
+          </Box>
+        )}
+
+        {/* 群体统计 */}
+        {groupData.groups && groupData.groups.length > 0 && (
+          <Box sx={{ mt: 3 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
+              <Box>
+                <Typography variant="h6" sx={{ fontWeight: 700, color: 'var(--color-text)' }}>
+                  群体统计
+                </Typography>
+                <Typography variant="caption" sx={{ color: 'var(--color-text-muted)' }}>
+                  按成绩段 S/A/B/C/D/F 分组对比
+                </Typography>
+              </Box>
+              <Chip label={`${groupData.groups.length} 个成绩段`} size="small" sx={{ fontWeight: 600 }} />
+            </Box>
+            <GroupStatsCard data={groupData} />
+          </Box>
+        )}
+
+        {/* 关键事件标注 */}
+        {keyEventsData.events && keyEventsData.events.length > 0 && (
+          <Box sx={{ mt: 3 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
+              <Box>
+                <Typography variant="h6" sx={{ fontWeight: 700, color: 'var(--color-text)' }}>
+                  关键事件标注
+                </Typography>
+                <Typography variant="caption" sx={{ color: 'var(--color-text-muted)' }}>
+                  共 {keyEventsData.total_count} 个事件
+                </Typography>
+              </Box>
+              <Box sx={{ display: 'flex', gap: 0.5 }}>
+                {Object.entries(keyEventsData.event_type_counts || {}).map(([type, count]) => (
+                  <Chip key={type} label={`${type}: ${count}`} size="small" variant="outlined" sx={{ fontSize: '0.65rem' }} />
+                ))}
+              </Box>
+            </Box>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              {keyEventsData.events.map((event, i) => (
+                <EventAnnotationCard key={`${event.agent_id}-${event.day}-${event.event_type}`} event={event} index={i} />
               ))}
             </Box>
           </Box>

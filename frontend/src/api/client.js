@@ -42,6 +42,8 @@ export const resultsApi = {
   getCausalChains: (topN = 3) => api.get('/results/causal-chains', { params: { top_n: topN } }),
   exportMarkdown: () => api.get('/results/export/markdown', { responseType: 'blob' }),
   exportJson: () => api.get('/results/export/json'),
+  getGroupStats: () => api.get('/results/group-stats'),
+  getKeyEvents: (topN = 20) => api.get('/results/key-events', { params: { top_n: topN } }),
   getReplayDays: (timeline) => api.get(`/results/replay/${timeline}/days`),
   getReplayDay: (timeline, day) => api.get(`/results/replay/${timeline}/day/${day}`),
   getAgentTimeline: (agentId) => api.get(`/results/agents/${agentId}/timeline`),

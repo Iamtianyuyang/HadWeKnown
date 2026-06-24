@@ -497,6 +497,61 @@ Sankey 图数据（A/B 考试等级流向）。
 
 ---
 
+### `GET /results/group-stats`
+
+按成绩段分组的群体统计对比。
+
+**响应**
+```json
+{
+  "groups": [
+    {
+      "tier": "A",
+      "count_a": 6, "count_b": 6,
+      "avg_score_a": 620.5, "avg_score_b": 625.3,
+      "score_delta": 4.8,
+      "avg_mood_a": 0.55, "avg_mood_b": 0.62,
+      "avg_anxiety_a": 0.45, "avg_anxiety_b": 0.40
+    }
+  ],
+  "tier_a": [{ "tier": "A", "count": 6, "avg_score": 620.5, "avg_mood": 0.55, "avg_anxiety": 0.45, "avg_sleep": 7.0, "avg_study": 6.5 }],
+  "tier_b": [...]
+}
+```
+
+---
+
+### `GET /results/key-events`
+
+自动检测的关键事件列表。
+
+**参数**
+| 名称 | 类型 | 默认 | 说明 |
+|------|------|------|------|
+| top_n | int | 20 | 返回前 N 个事件 |
+
+**响应**
+```json
+{
+  "events": [
+    {
+      "agent_id": "agent_001",
+      "agent_name": "陈明",
+      "day": 45,
+      "event_type": "score_surge",
+      "severity": 0.85,
+      "description": "分数上升30.0分",
+      "metric_before": 550.0,
+      "metric_after": 580.0
+    }
+  ],
+  "total_count": 15,
+  "event_type_counts": { "score_surge": 5, "score_drop": 3, "mood_collapse": 6, "anxiety_spike": 1 }
+}
+```
+
+---
+
 ### `GET /results/agents/{agent_id}/timeline`
 
 单个学生的完整时间线。
@@ -689,6 +744,31 @@ AI 生成自定义场景（需要 LLM 配置）。
 | summary | dict | {total_agents, agents_with_chains, avg_impact, paradox_count} |
 | chains | CausalChainResult[] | Top N 因果链列表 |
 | methodology | string | 分析方法说明 |
+
+### GroupStatsResult
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| tier | string | 成绩段 S/A/B/C/D/F |
+| count | int | 该段学生数量 |
+| avg_score | float | 平均分 |
+| avg_mood | float | 平均心情 (0-1) |
+| avg_anxiety | float | 平均焦虑 (0-1) |
+| avg_sleep | float | 平均睡眠时长 |
+| avg_study | float | 平均学习时长 |
+
+### KeyEventResult
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| agent_id | string | 学生 ID |
+| agent_name | string | 姓名 |
+| day | int | 事件发生天数 |
+| event_type | string | 事件类型: score_surge / score_drop / mood_collapse / anxiety_spike |
+| severity | float | 严重度 (0-1)，基于 Z-score |
+| description | string | 事件描述 |
+| metric_before | float | 事件前数值 |
+| metric_after | float | 事件后数值 |
 
 ### TeacherInteraction
 
