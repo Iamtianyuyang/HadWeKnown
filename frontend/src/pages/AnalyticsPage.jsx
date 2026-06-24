@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import { Box, Chip, IconButton, Tooltip, Typography } from '@mui/material'
-import { Eye, EyeClosed, ChartLine, TrendUp, Brain, Moon, BookOpen, Users } from '@phosphor-icons/react'
+import { Eye, EyeClosed, ChartLine, TrendUp, Brain, Moon, BookOpen, Users, ArrowsLeftRight } from '@phosphor-icons/react'
 import {
   LineChart, Line, BarChart, Bar, AreaChart, Area, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend,
 } from 'recharts'
 
-import { agentsApi, resultsApi } from '../api/client'
+import { agentsApi, resultsApi, simulationApi } from '../api/client'
+import { CausalChainCard } from '../components/CausalChainCard'
 import { StudentComparison } from '../components/StudentComparison'
 import { formatScore } from '../utils/format'
 
@@ -30,9 +31,11 @@ const CHART_COLORS = [
 export function AnalyticsPage() {
   const [agents, setAgents] = useState([])
   const [compareData, setCompareData] = useState({ summary: {}, agents: [] })
+  const [timelineData, setTimelineData] = useState({ A: [], B: [] })
+  const [causalData, setCausalData] = useState({ summary: {}, chains: [] })
   const [loading, setLoading] = useState(true)
   const [visibleCharts, setVisibleCharts] = useState(new Set([
-    'scoreDist', 'moodAnxiety', 'abCompare', 'subjects', 'trend', 'tierFlow',
+    'scoreDist', 'moodAnxiety', 'abCompare', 'abDelta', 'subjects', 'trend', 'tierFlow', 'timelineTrend',
   ]))
 
   useEffect(() => {
@@ -40,9 +43,28 @@ export function AnalyticsPage() {
     Promise.all([
       agentsApi.list(),
       resultsApi.getCompare(),
-    ]).then(([agentsRes, compareRes]) => {
+      resultsApi.getReplayDays('A'),
+      resultsApi.getCausalChains(3),
+    ]).then(([agentsRes, compareRes, replayDaysRes, causalRes]) => {
       setAgents(agentsRes.data || [])
       setCompareData(compareRes.data || { summary: {}, agents: [] })
+      setCausalData(causalRes.data || { summary: {}, chains: [] })
+
+      // 获取最近 30 天的趋势数据
+      const days = (replayDaysRes.data?.days || []).slice(-30)
+      if (days.length > 0) {
+        const fetchDay = (timeline, day) =>
+          resultsApi.getReplayDay(timeline, day).then(r => r.data).catch(() => null)
+
+        Promise.all(
+          days.map(d => Promise.all([fetchDay('A', d), fetchDay('B', d)]))
+        ).then(results => {
+          const timelineA = results.map(([a]) => a).filter(Boolean)
+          const timelineB = results.map(([, b]) => b).filter(Boolean)
+          setTimelineData({ A: timelineA, B: timelineB })
+        }).catch(() => {})
+      }
+
       setLoading(false)
     }).catch(() => setLoading(false))
   }, [])
@@ -140,13 +162,61 @@ export function AnalyticsPage() {
     return Object.entries(tiers).map(([name, value]) => ({ name, value }))
   }, [agents])
 
+  // A/B 分差分布
+  const abDeltaData = useMemo(() => {
+    const deltas = (compareData.agents || []).map(a => ({
+      name: a.name || a.agent_id,
+      delta: a.score_delta || 0,
+    })).sort((a, b) => b.delta - a.delta)
+
+    const buckets = [
+      { range: '< -50', count: 0, color: '#c9554d' },
+      { range: '-50 ~ -20', count: 0, color: '#d97757' },
+      { range: '-20 ~ 0', count: 0, color: '#b98538' },
+      { range: '0 ~ 20', count: 0, color: '#5b8a72' },
+      { range: '20 ~ 50', count: 0, color: '#4a8b6b' },
+      { range: '> 50', count: 0, color: '#6b7fd3' },
+    ]
+    deltas.forEach(d => {
+      const v = d.delta
+      if (v < -50) buckets[0].count++
+      else if (v < -20) buckets[1].count++
+      else if (v < 0) buckets[2].count++
+      else if (v < 20) buckets[3].count++
+      else if (v < 50) buckets[4].count++
+      else buckets[5].count++
+    })
+    return buckets
+  }, [compareData])
+
+  // 时间线趋势数据（按天聚合）
+  const timelineTrendData = useMemo(() => {
+    if (timelineData.A.length === 0) return []
+    return timelineData.A.map((dayA, i) => {
+      const dayB = timelineData.B[i]
+      const avgScoreA = dayA.agents
+        ? dayA.agents.reduce((s, a) => s + (a.score || 0), 0) / dayA.agents.length
+        : 0
+      const avgScoreB = dayB?.agents
+        ? dayB.agents.reduce((s, a) => s + (a.score || 0), 0) / dayB.agents.length
+        : null
+      return {
+        day: dayA.day,
+        avgA: Math.round(avgScoreA),
+        avgB: avgScoreB !== null ? Math.round(avgScoreB) : null,
+      }
+    })
+  }, [timelineData])
+
   const charts = [
     { key: 'scoreDist', label: '成绩分布', icon: <ChartLine size={14} /> },
     { key: 'moodAnxiety', label: '情绪焦虑', icon: <Brain size={14} /> },
     { key: 'abCompare', label: 'A/B 对比', icon: <TrendUp size={14} /> },
+    { key: 'abDelta', label: '分差分布', icon: <ArrowsLeftRight size={14} /> },
     { key: 'subjects', label: '各科成绩', icon: <BookOpen size={14} /> },
     { key: 'scatter', label: '情绪-成绩', icon: <Users size={14} /> },
     { key: 'tierFlow', label: '等级分布', icon: <Moon size={14} /> },
+    { key: 'timelineTrend', label: '趋势对比', icon: <TrendUp size={14} /> },
     { key: 'studentCompare', label: '学生对比', icon: <Users size={14} /> },
   ]
 
@@ -303,12 +373,92 @@ export function AnalyticsPage() {
               </ResponsiveContainer>
             </ChartCard>
           )}
+
+          {/* A/B 分差分布 */}
+          {visibleCharts.has('abDelta') && (
+            <ChartCard title="A/B 分差分布" subtitle={`共 ${compareData.agents?.length || 0} 名学生`}>
+              <ResponsiveContainer width="100%" height={250}>
+                <BarChart data={abDeltaData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border-light)" />
+                  <XAxis dataKey="range" tick={{ fontSize: 10 }} />
+                  <YAxis tick={{ fontSize: 11 }} />
+                  <RechartsTooltip />
+                  <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+                    {abDeltaData.map((entry, i) => (
+                      <Cell key={i} fill={entry.color} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </ChartCard>
+          )}
+
+          {/* 时间线趋势对比 */}
+          {visibleCharts.has('timelineTrend') && timelineTrendData.length > 0 && (
+            <ChartCard title="时间线趋势对比" subtitle="A/B 平均分变化">
+              <ResponsiveContainer width="100%" height={250}>
+                <LineChart data={timelineTrendData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border-light)" />
+                  <XAxis dataKey="day" tick={{ fontSize: 11 }} />
+                  <YAxis tick={{ fontSize: 11 }} />
+                  <RechartsTooltip />
+                  <Legend />
+                  <Line
+                    type="monotone"
+                    dataKey="avgA"
+                    stroke="var(--color-timeline-a)"
+                    strokeWidth={2}
+                    dot={false}
+                    name="Timeline A"
+                  />
+                  {timelineTrendData.some(d => d.avgB !== null) && (
+                    <Line
+                      type="monotone"
+                      dataKey="avgB"
+                      stroke="var(--color-timeline-b)"
+                      strokeWidth={2}
+                      dot={false}
+                      name="Timeline B"
+                      strokeDasharray="5 5"
+                    />
+                  )}
+                </LineChart>
+              </ResponsiveContainer>
+            </ChartCard>
+          )}
         </Box>
 
         {/* 学生全面对比 */}
         {visibleCharts.has('studentCompare') && (
           <Box sx={{ mt: 3 }}>
             <StudentComparison agents={agents} />
+          </Box>
+        )}
+
+        {/* 因果链分析 */}
+        {causalData.chains && causalData.chains.length > 0 && (
+          <Box sx={{ mt: 3 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
+              <Box>
+                <Typography variant="h6" sx={{ fontWeight: 700, color: 'var(--color-text)' }}>
+                  因果链分析
+                </Typography>
+                <Typography variant="caption" sx={{ color: 'var(--color-text-muted)' }}>
+                  {causalData.methodology || '基于 A/B 对比识别关键转折点'}
+                </Typography>
+              </Box>
+              <Box sx={{ display: 'flex', gap: 1 }}>
+                <Chip label={`Top ${causalData.chains.length}`} size="small" sx={{ fontWeight: 600 }} />
+                {causalData.summary?.paradox_count > 0 && (
+                  <Chip label={`${causalData.summary.paradox_count} 悖论`} size="small" color="warning" variant="outlined" />
+                )}
+              </Box>
+            </Box>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+              {causalData.chains.map((chain, i) => (
+                <CausalChainCard key={chain.agent_id} chain={chain} index={i} />
+              ))}
+            </Box>
           </Box>
         )}
       </Box>

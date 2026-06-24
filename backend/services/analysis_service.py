@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from v1.analysis.causal_chain import CausalChain, extract_causal_chains
 from v1.analysis.compare import compare_timelines
+from v1.analysis.export import export_json, export_markdown
 
 
 class AnalysisService:
@@ -17,6 +19,57 @@ class AnalysisService:
         if not timeline_a.exists() or not timeline_b.exists():
             return {"summary": {}, "agents": []}
         return compare_timelines(timeline_a, timeline_b, output)
+
+    def get_causal_chains(self, top_n: int = 3) -> dict:
+        timeline_a = self.output_dir / "timeline_a" / "results.json"
+        timeline_b = self.output_dir / "timeline_b" / "results.json"
+        regrets_path = self.output_dir / "regrets.json"
+
+        if not timeline_a.exists() or not timeline_b.exists():
+            return {"summary": {"total_agents": 0, "agents_with_chains": 0, "avg_impact": 0, "paradox_count": 0}, "chains": [], "methodology": ""}
+
+        a_data = json.loads(timeline_a.read_text(encoding="utf-8"))
+        b_data = json.loads(timeline_b.read_text(encoding="utf-8"))
+        regrets = json.loads(regrets_path.read_text(encoding="utf-8")) if regrets_path.exists() else {}
+
+        chains = extract_causal_chains(a_data.get("daily", []), b_data.get("daily", []), regrets, top_n=top_n)
+
+        paradox_count = sum(1 for c in chains if c.is_paradox)
+        total_delta = sum(abs(c.outcome_delta) for c in chains)
+        avg_impact = round(total_delta / len(chains), 2) if chains else 0
+
+        return {
+            "summary": {
+                "total_agents": len(set(r["agent_id"] for r in a_data.get("daily", []))),
+                "agents_with_chains": len(chains),
+                "avg_impact": avg_impact,
+                "paradox_count": paradox_count,
+            },
+            "chains": [c.to_dict() for c in chains],
+            "methodology": "基于 A/B daily 数据对比，识别 score_delta 变化最大的决策转折点，Z-score 置信度",
+        }
+
+    def export_report(self, format: str = "markdown") -> str | dict:
+        comparison = self.generate_comparison()
+        chains = self._load_chains()
+
+        if format == "json":
+            return export_json(comparison, chains)
+        return export_markdown(comparison, chains)
+
+    def _load_chains(self) -> list[CausalChain]:
+        timeline_a = self.output_dir / "timeline_a" / "results.json"
+        timeline_b = self.output_dir / "timeline_b" / "results.json"
+        regrets_path = self.output_dir / "regrets.json"
+
+        if not timeline_a.exists() or not timeline_b.exists():
+            return []
+
+        a_data = json.loads(timeline_a.read_text(encoding="utf-8"))
+        b_data = json.loads(timeline_b.read_text(encoding="utf-8"))
+        regrets = json.loads(regrets_path.read_text(encoding="utf-8")) if regrets_path.exists() else {}
+
+        return extract_causal_chains(a_data.get("daily", []), b_data.get("daily", []), regrets, top_n=3)
 
     def get_sankey_data(self) -> dict:
         comparison = self.generate_comparison()

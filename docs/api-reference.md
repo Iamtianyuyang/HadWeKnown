@@ -433,6 +433,70 @@ Sankey 图数据（A/B 考试等级流向）。
 
 ---
 
+### `GET /results/causal-chains`
+
+因果链分析（自动识别 Top3 关键转折点）。
+
+**参数**
+| 名称 | 类型 | 默认 | 说明 |
+|------|------|------|------|
+| top_n | int | 3 | 返回前 N 条因果链 |
+
+**响应** `CausalChainResponse`
+```json
+{
+  "summary": {
+    "total_agents": 20,
+    "agents_with_chains": 3,
+    "avg_impact": 13.53,
+    "paradox_count": 2
+  },
+  "chains": [
+    {
+      "agent_id": "agent_001",
+      "agent_name": "陈明",
+      "turning_point_day": 4,
+      "trigger_event": "A轮娱乐: 学习复盘; B轮娱乐: 自习复习",
+      "decision_change": "决策未发生变化",
+      "state_before": { "score": 564.0, "mood": 0.65 },
+      "state_after": { "score": 582.0, "mood": 0.72 },
+      "outcome_delta": 18.0,
+      "confidence": 1.0,
+      "narrative": "陈明在第4天出现关键转折...",
+      "is_paradox": false
+    }
+  ],
+  "methodology": "基于 A/B daily 数据对比，识别 score_delta 变化最大的决策转折点，Z-score 置信度"
+}
+```
+
+---
+
+### `GET /results/export/markdown`
+
+导出 Markdown 格式的分析报告。
+
+**响应**: `text/markdown` 文件流，含核心结论 + 因果链分析 + 学科分析 + 方法说明。
+
+---
+
+### `GET /results/export/json`
+
+导出 JSON 格式的完整分析数据。
+
+**响应**
+```json
+{
+  "metadata": { "generated_at": "...", "total_agents": 20 },
+  "summary": { "better": 5, "worse": 12, "equal": 3, "paradox_cases": 8, "total": 20 },
+  "agents": [...],
+  "causal_chains": [...],
+  "methodology": { "comparison_metrics": [...], "causal_chain_method": "..." }
+}
+```
+
+---
+
 ### `GET /results/agents/{agent_id}/timeline`
 
 单个学生的完整时间线。
@@ -601,6 +665,30 @@ AI 生成自定义场景（需要 LLM 配置）。
 | is_paradox | bool | 是否为悖论案例（未来记忆反而更差） |
 | regret | string | 后悔描述 |
 | key_change | string | 关键变化描述 |
+
+### CausalChainResult
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| agent_id | string | 学生 ID |
+| agent_name | string | 姓名 |
+| turning_point_day | int | 关键转折天数 |
+| trigger_event | string | 触发事件描述 |
+| decision_change | string | 决策变化描述 |
+| state_before | dict | 转折前状态 {score, mood, anxiety_level, sleep_hours, study_hours} |
+| state_after | dict | 转折后状态 |
+| outcome_delta | float | 最终分数变化 (B - A) |
+| confidence | float | 置信度 (0-1)，基于 Z-score |
+| narrative | string | 因果链叙述文本 |
+| is_paradox | bool | 是否为悖论案例 |
+
+### CausalChainResponse
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| summary | dict | {total_agents, agents_with_chains, avg_impact, paradox_count} |
+| chains | CausalChainResult[] | Top N 因果链列表 |
+| methodology | string | 分析方法说明 |
 
 ### TeacherInteraction
 

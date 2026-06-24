@@ -1,7 +1,12 @@
 import axios from 'axios'
 
+const getBaseURL = () => {
+  const host = import.meta.env.VITE_API_HOST || `${window.location.hostname}:8000`
+  return `http://${host}`
+}
+
 export const api = axios.create({
-  baseURL: 'http://localhost:8000',
+  baseURL: getBaseURL(),
   timeout: 30000,
 })
 
@@ -9,6 +14,7 @@ export const simulationApi = {
   getStatus: () => api.get('/simulation/status'),
   getConfig: () => api.get('/simulation/config'),
   getLogs: (params) => api.get('/simulation/logs', { params }),
+  getLlmStats: () => api.get('/simulation/llm-stats'),
   getDaySummary: () => api.get('/simulation/day-summary'),
   getHeatmapData: (params) => api.get('/simulation/heatmap-data', { params }),
   getEvents: () => api.get('/simulation/events'),
@@ -33,6 +39,9 @@ export const simulationApi = {
 export const resultsApi = {
   getCompare: () => api.get('/results/compare'),
   getSankey: () => api.get('/results/compare/sankey'),
+  getCausalChains: (topN = 3) => api.get('/results/causal-chains', { params: { top_n: topN } }),
+  exportMarkdown: () => api.get('/results/export/markdown', { responseType: 'blob' }),
+  exportJson: () => api.get('/results/export/json'),
   getReplayDays: (timeline) => api.get(`/results/replay/${timeline}/days`),
   getReplayDay: (timeline, day) => api.get(`/results/replay/${timeline}/day/${day}`),
   getAgentTimeline: (agentId) => api.get(`/results/agents/${agentId}/timeline`),

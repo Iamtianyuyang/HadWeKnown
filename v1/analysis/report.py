@@ -2,8 +2,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from v1.analysis.causal_chain import CausalChain
 
-def write_final_report(comparison: dict, output_path: str | Path) -> Path:
+
+def write_final_report(
+    comparison: dict,
+    output_path: str | Path,
+    causal_chains: list[CausalChain] | None = None,
+) -> Path:
     summary = comparison["summary"]
     agents = comparison["agents"]
 
@@ -70,10 +76,27 @@ def write_final_report(comparison: dict, output_path: str | Path) -> Path:
         f"- 弱科关注发生变化的样本：{', '.join(weak_change_agents) if weak_change_agents else '无'}",
         f"- 作弊事件汇总：{len(cheating_cases)} 起{'（' + '; '.join(cheating_cases) + '）' if cheating_cases else '无'}",
         "",
+    ]
+
+    if causal_chains:
+        lines.append("## 因果链分析（Top 转折点）")
+        for i, chain in enumerate(causal_chains, 1):
+            paradox_tag = " ⚠️ 悖论" if chain.is_paradox else ""
+            lines.extend([
+                f"### {i}. {chain.agent_name}{paradox_tag}",
+                f"- 转折天数：Day {chain.turning_point_day}",
+                f"- 分数变化：{chain.outcome_delta:+.1f}",
+                f"- 置信度：{chain.confidence:.0%}",
+                f"- 触发事件：{chain.trigger_event}",
+                f"- 叙述：{chain.narrative}",
+                "",
+            ])
+
+    lines.extend([
         "## 方法说明",
         "- 对比指标：score_delta、university_tier、mood_average、decision_change、paradox_case",
         "- Timeline A 与 Timeline B 采用同一批 Agent 静态画像，B 轮仅额外注入个人未来记忆",
-    ]
+    ])
 
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)

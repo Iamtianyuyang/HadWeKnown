@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 
 from backend.services.analysis_service import AnalysisService
 from backend.services.simulation_service import simulation_service
@@ -17,6 +18,27 @@ async def get_compare():
 @router.get("/compare/sankey")
 async def get_compare_sankey():
     return analysis_service.get_sankey_data()
+
+
+@router.get("/causal-chains")
+async def get_causal_chains(top_n: int = 3):
+    return analysis_service.get_causal_chains(top_n=top_n)
+
+
+@router.get("/export/markdown")
+async def export_markdown():
+    content = analysis_service.export_report(format="markdown")
+    return Response(
+        content=content,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=had-we-known-report.md"},
+    )
+
+
+@router.get("/export/json")
+async def export_json():
+    data = analysis_service.export_report(format="json")
+    return data
 
 
 @router.get("/agents/{agent_id}/timeline")

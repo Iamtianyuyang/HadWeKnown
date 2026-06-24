@@ -147,3 +147,23 @@ class SaveRunConfigRequest(BaseModel):
     request_interval_seconds: Optional[float] = None
     rng_seed: Optional[int] = None
     llm_request: Optional[LLMConfigRequest] = None
+
+
+class CausalChainResult(BaseModel):
+    agent_id: str
+    agent_name: str
+    turning_point_day: int
+    trigger_event: str
+    decision_change: str
+    state_before: dict[str, float]
+    state_after: dict[str, float]
+    outcome_delta: float
+    confidence: float
+    narrative: str
+    is_paradox: bool = False
+
+
+class CausalChainResponse(BaseModel):
+    summary: dict
+    chains: list[CausalChainResult]
+    methodology: str
