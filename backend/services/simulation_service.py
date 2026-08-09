@@ -94,11 +94,7 @@ class SimulationService:
         self.teacher_interactions: dict[str, list[dict[str, Any]]] = {"A": [], "B": []}
         self.logs: list[dict[str, Any]] = []
         self.log_seq: int = 0
-        self.llm_calls_total: int = 0
-        self.llm_calls_delta: int = 0
-        self.llm_errors_total: int = 0
-        self.llm_cache_hits_total: int = 0
-        self.llm_total_latency: float = 0.0
+        self._last_llm_call_count: int = 0
 
         # Set up log callback for LLM logs
         self._setup_llm_logging()
@@ -155,25 +151,7 @@ class SimulationService:
         """Set up LLM log callback to forward logs to webui."""
         def _llm_log_callback(entry: dict[str, Any]) -> None:
             message = entry.get("message", "")
-            message_lower = message.lower()
-
-            # Track LLM calls from log messages
-            if "llm response ok" in message_lower or "llm call complete" in message_lower:
-                self.llm_calls_total += 1
-                self.llm_calls_delta += 1
-                # Extract latency if present
-                if "latency=" in message:
-                    try:
-                        latency_str = message.split("latency=")[1].split("s")[0]
-                        self.llm_total_latency += float(latency_str)
-                    except (ValueError, IndexError):
-                        pass
-            elif "cache hit" in message_lower:
-                self.llm_cache_hits_total += 1
-            elif "error" in message_lower or "timeout" in message_lower or "rate limit" in message_lower:
-                self.llm_errors_total += 1
-
-            # Forward to webui logs
+            # 仅转发日志；LLM 统计统一由 self.llm.stats() 提供（v1 BaseLLM）
             self._push_log(
                 level=entry.get("level", "info"),
                 message=message,
@@ -250,11 +228,10 @@ class SimulationService:
 
     def _push_log(self, level: str, message: str, **extra: Any) -> None:
         self.log_seq += 1
-        # Include LLM call stats
-        llm_delta = self.llm_calls_delta
-        llm_total = self.llm_calls_total
-        # Reset delta after pushing log
-        self.llm_calls_delta = 0
+        # LLM 调用统计（来自 provider 的真实计数，替代日志文本解析）
+        llm_total = int(getattr(self.llm, "call_count", 0)) if self.llm else 0
+        llm_delta = max(0, llm_total - self._last_llm_call_count)
+        self._last_llm_call_count = llm_total
 
         entry = {
             "seq": self.log_seq,
@@ -287,35 +264,32 @@ class SimulationService:
         return {"logs": rows, "latest_seq": self.log_seq}
 
     def get_llm_stats(self) -> dict[str, Any]:
-        """获取详细的 LLM 统计信息"""
+        """获取 LLM 统计信息 — 直接来自 provider 的 stats()（v1 BaseLLM）。"""
+        if not (self.llm and hasattr(self.llm, "stats")):
+            return {
+                "calls_total": 0,
+                "errors_total": 0,
+                "cache_hits_total": 0,
+                "avg_latency": 0.0,
+                "provider": "none",
+            }
+
+        s = self.llm.stats()
         stats = {
-            "calls_total": self.llm_calls_total,
-            "errors_total": self.llm_errors_total,
-            "cache_hits_total": self.llm_cache_hits_total,
-            "avg_latency": round(
-                self.llm_total_latency / max(self.llm_calls_total, 1), 2
-            ),
+            "calls_total": s.get("call_count", 0),
+            "errors_total": s.get("failed_requests", 0),
+            "cache_hits_total": s.get("cache_hits", 0),
+            "avg_latency": round(s.get("avg_latency_seconds", 0.0), 2),
+            **s,
         }
 
-        # 从 LLM 实例获取更详细的统计
-        if self.llm and hasattr(self.llm, "stats"):
-            llm_stats = self.llm.stats()
-            stats.update({
-                "provider": llm_stats.get("provider", "unknown"),
-                "call_count": llm_stats.get("call_count", 0),
-                "cache_hits": llm_stats.get("cache_hits", 0),
-                "batch_count": llm_stats.get("batch_count", 0),
-                "avg_latency_seconds": llm_stats.get("avg_latency_seconds", 0),
-                "circuit_breaker": llm_stats.get("circuit_breaker", {}),
-            })
-
-        # 从 rate_limiter 获取统计
-        if self.llm and hasattr(self.llm, "rate_limiter"):
+        # 限流器状态（v1 BaseLLM 内置 rate_limiter）
+        if hasattr(self.llm, "rate_limiter"):
             rl = self.llm.rate_limiter
             stats["rate_limiter"] = {
                 "max_tokens": rl.max_tokens,
                 "refill_rate": rl.refill_rate,
-                "current_tokens": round(rl._tokens, 1),
+                "current_tokens": round(getattr(rl, "_tokens", 0.0), 1),
             }
 
         return stats
@@ -1506,9 +1480,8 @@ class SimulationService:
                 "total_agents": len(self.agents),
             }
         )
-        # Reset LLM call counters
-        self.llm_calls_total = 0
-        self.llm_calls_delta = 0
+        # Reset LLM call counter
+        self._last_llm_call_count = 0
         # Update LLM log context
         self._update_llm_log_context()
         self.results_store = {"A": {}, "B": {}}
@@ -1664,8 +1637,7 @@ class SimulationService:
             self.teacher_interactions = {"A": [], "B": []}
             self.logs = []
             self.log_seq = 0
-            self.llm_calls_total = 0
-            self.llm_calls_delta = 0
+            self._last_llm_call_count = 0
         return self.controller.reset(extra_reset=_extra_reset)
 
     def set_speed(self, speed: str) -> dict[str, str]:

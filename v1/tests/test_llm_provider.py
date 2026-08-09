@@ -3,6 +3,8 @@ import os
 import sys
 import types
 
+import pytest
+
 from v1.simulation.run import _build_llm
 from v1.simulation.llm import RuleBasedLLM, PromptNormalizer, OpenAICompatConfig, OpenAICompatibleLLM
 
@@ -194,3 +196,157 @@ def test_semantic_cache_enabled(monkeypatch):
     assert result2 == "cached-response"
     assert llm.call_count == 1  # No new call
     assert llm.cache_hits == 1
+
+
+# === RuleBasedLLM 行为（从 backend/llm/providers/rule_based 迁移） ===
+
+class TestRuleBasedLLM:
+    def _make(self):
+        return RuleBasedLLM()
+
+    def test_deterministic_same_prompt(self):
+        llm = self._make()
+        r1 = asyncio.run(llm.acompletion("今天学习复习数学，状态不错"))
+        r2 = asyncio.run(llm.acompletion("今天学习复习数学，状态不错"))
+        assert r1 == r2
+
+    def test_call_count_tracked(self):
+        llm = self._make()
+        asyncio.run(llm.acompletion("今天学习"))
+        asyncio.run(llm.acompletion("今天学习"))
+        assert llm.call_count == 2
+
+    def test_stats_shape(self):
+        llm = self._make()
+        asyncio.run(llm.acompletion("今天学习"))
+        stats = llm.stats()
+        assert stats["provider"] == "rule_based"
+        assert stats["call_count"] == 1
+        assert "avg_latency_seconds" in stats
+        assert "circuit_breaker" in stats
+
+    def test_batch_serial(self):
+        llm = self._make()
+        results = asyncio.run(llm.acompletion_batch(["提示A", "提示B"]))
+        assert len(results) == 2
+        assert llm.call_count == 2
+
+
+# === OpenAICompatibleLLM 可靠性组合（从 backend/llm/providers/openai 迁移） ===
+
+class TestOpenAICompatibleReliability:
+    """缓存命中时不再调用客户端；连续失败触发熔断。"""
+
+    def _make_llm(self, **overrides):
+        cfg = OpenAICompatConfig(
+            api_key="test",
+            base_url="https://example.com",
+            model="test-model",
+            enable_response_cache=True,
+            cache_semantic_key=True,
+            circuit_failure_threshold=3,
+            circuit_recovery_timeout=30.0,
+            **overrides,
+        )
+        return OpenAICompatibleLLM(cfg)
+
+    @staticmethod
+    def _install_fake_openai(monkeypatch, impl):
+        class _FakeCompletions:
+            def __init__(self, _impl=impl):
+                self.impl = _impl
+                self.called = 0
+
+            async def create(self, **kwargs):
+                self.called += 1
+                return await self.impl()
+
+        class _FakeClient:
+            def __init__(self, _impl=impl, **kwargs):
+                self.chat = types.SimpleNamespace(completions=_FakeCompletions(_impl))
+
+        class _FakeAsyncOpenAI:
+            def __init__(self, _impl=impl, **kwargs):
+                self.chat = types.SimpleNamespace(completions=_FakeCompletions(_impl))
+
+        fake_module = types.SimpleNamespace(AsyncOpenAI=_FakeAsyncOpenAI)
+        monkeypatch.setitem(sys.modules, "openai", fake_module)
+        return _FakeAsyncOpenAI
+
+    def test_cache_hit_skips_client(self, monkeypatch):
+        seen = {"n": 0}
+
+        async def impl():
+            seen["n"] += 1
+            return _make_response("hello")
+
+        self._install_fake_openai(monkeypatch, impl)
+        llm = self._make_llm()
+        prompt = "你是张三。当前成绩：500 分。今日情绪：0.6。复习数学。"
+
+        r1 = asyncio.run(llm.acompletion(prompt))
+        r2 = asyncio.run(llm.acompletion(prompt))
+        assert r1 == "hello"
+        assert r2 == "hello"
+        assert seen["n"] == 1  # 第二次命中缓存，未调用客户端
+        assert llm.cache_hits == 1
+
+    def test_all_failures_open_circuit(self, monkeypatch):
+        async def impl():
+            raise RuntimeError("boom")
+
+        self._install_fake_openai(monkeypatch, impl)
+        llm = self._make_llm()
+        prompt = "测试提示词"
+
+        for _ in range(3):
+            with pytest.raises(Exception):
+                asyncio.run(llm.acompletion(prompt))
+
+        assert llm.circuit_breaker.state() == "open"
+
+    def test_success_recovers_circuit(self, monkeypatch):
+        calls = {"n": 0}
+
+        async def impl():
+            calls["n"] += 1
+            if calls["n"] <= 3:
+                raise RuntimeError("boom")
+            return _make_response("recovered")
+
+        self._install_fake_openai(monkeypatch, impl)
+        llm = self._make_llm()
+        prompt = "测试提示词"
+
+        for _ in range(3):
+            with pytest.raises(Exception):
+                asyncio.run(llm.acompletion(prompt))
+        assert llm.circuit_breaker.state() == "open"
+
+        # 熔断打开后直接拒绝（不调用客户端）
+        with pytest.raises(Exception):
+            asyncio.run(llm.acompletion(prompt))
+        assert calls["n"] == 3
+
+        # 恢复超时后进入 half_open，成功则关闭
+        llm.circuit_breaker._last_failure_time = 0.0
+        result = asyncio.run(llm.acompletion(prompt))
+        assert result == "recovered"
+        assert llm.circuit_breaker.state() == "closed"
+
+
+def _make_response(content: str):
+    class _Msg:
+        pass
+
+    _Msg.content = content
+
+    class _Choice:
+        message = _Msg()
+
+    class _Resp:
+        choices = [_Choice()]
+        model = "test-model"
+        usage = None
+
+    return _Resp()

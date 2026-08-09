@@ -80,11 +80,18 @@ class TestLogs:
         assert "截断" in entry["message"]
 
     def test_log_llm_counters(self, make_service):
+        """llm_calls_total 来自 provider 的 call_count（替代旧日志解析统计）。"""
         svc = make_service()
-        svc.llm_calls_total = 5
-        svc._push_log("info", "plain log")
+        svc._push_log("info", "first log")
+        assert svc.logs[-1]["llm_calls_total"] == 0
         assert svc.logs[-1]["llm_calls_delta"] == 0
+        # 模拟 provider 产生调用后，后续日志应反映真实计数与增量
+        class _FakeLLM:
+            call_count = 5
+        svc.llm = _FakeLLM()
+        svc._push_log("info", "second log")
         assert svc.logs[-1]["llm_calls_total"] == 5
+        assert svc.logs[-1]["llm_calls_delta"] == 5
 
 
 class TestLLMStats:
