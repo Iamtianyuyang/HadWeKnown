@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import copy
 import json
-import random
+import os
 from dataclasses import dataclass
 from datetime import datetime, date, timedelta
 from pathlib import Path
@@ -86,6 +85,7 @@ class SimulationService:
         self.replay_days: dict[str, list[int]] = {"A": [], "B": []}
         self.day_events_index: dict[str, list[dict[str, Any]]] = {"A": [], "B": []}
         self.teacher_interactions: dict[str, list[dict[str, Any]]] = {"A": [], "B": []}
+        self._load_teacher_interactions()
         self.logs: list[dict[str, Any]] = []
         self.log_seq: int = 0
         self._last_llm_call_count: int = 0
@@ -413,6 +413,29 @@ class SimulationService:
             return []
         return list(self.teacher_interactions[key])
 
+    def _teacher_file_path(self) -> Path:
+        return self.output_dir / "teacher_interactions.json"
+
+    def _load_teacher_interactions(self) -> None:
+        """启动时从磁盘加载老师互动（重启不丢失）。"""
+        try:
+            path = self._teacher_file_path()
+            if path.exists():
+                data = json.loads(path.read_text(encoding="utf-8"))
+                for key in ("A", "B"):
+                    self.teacher_interactions.setdefault(key, []).extend(data.get(key, []))
+        except Exception:
+            pass
+
+    def _save_teacher_interactions(self) -> None:
+        try:
+            self._teacher_file_path().write_text(
+                json.dumps(self.teacher_interactions, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
     def create_teacher_interaction(self, payload: dict[str, Any]) -> dict[str, Any]:
         from v1.teacher.interaction import build_teacher_interaction
         key = str(self.sim_state.get("timeline", "A")).upper()
@@ -428,6 +451,7 @@ class SimulationService:
         if key not in self.teacher_interactions:
             self.teacher_interactions[key] = []
         self.teacher_interactions[key].append(event)
+        self._save_teacher_interactions()
         return event
 
     def _recent_teacher_events_for_agent(self, agent_id: str, timeline: str, limit: int = 5) -> list[dict[str, Any]]:
@@ -1216,6 +1240,12 @@ class SimulationService:
             self.in_progress_day_update = None
             self.day_events_index = {"A": [], "B": []}
             self.teacher_interactions = {"A": [], "B": []}
+            try:
+                path = self._teacher_file_path()
+                if path.exists():
+                    path.unlink()
+            except Exception:
+                pass
             self.logs = []
             self.log_seq = 0
             self._last_llm_call_count = 0
@@ -1227,4 +1257,8 @@ class SimulationService:
         return result
 
 
-simulation_service = SimulationService(config_dir=Path("v1/config"), output_dir=Path("v1/results"))
+# 模块级单例（多实例部署可通过环境变量指定各自目录）
+simulation_service = SimulationService(
+    config_dir=Path(os.environ.get("HWK_CONFIG_DIR", "v1/config")),
+    output_dir=Path(os.environ.get("HWK_OUTPUT_DIR", "v1/results")),
+)
