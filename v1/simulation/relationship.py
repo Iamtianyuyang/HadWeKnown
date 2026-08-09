@@ -318,6 +318,8 @@ def initialize_relationships(
     for agent in agents:
         manager = managers[agent.id]
         other_agents = [a for a in agents if a.id != agent.id]
+        if not other_agents:
+            continue
 
         # 选择 3-5 个核心关系
         n_relationships = rng.randint(3, min(5, len(other_agents)))

@@ -281,53 +281,68 @@ class SimulationService:
         return rows
 
     def get_relationships(self) -> dict[str, Any]:
-        """获取所有学生的关系数据"""
-        # 优先从latest_day_update获取，如果没有则从list_agent_roster获取
-        agents_data = []
-        
-        # 尝试从latest_day_update获取
-        if self.latest_day_update is not None:
-            agents_data = self.latest_day_update.get("agents", [])
-        
-        # 如果没有数据，从list_agent_roster获取
+        """获取所有学生的关系数据
+
+        优先使用真实关系系统（RelationshipManager，模拟启用关系时注入）；
+        未启用/无数据时回退到基于分数差的启发式（保持接口可用）。
+        """
+        agents_data = self.latest_day_update.get("agents", []) if self.latest_day_update else []
         if not agents_data:
             agents_data = self.list_agent_roster()
-        
+
         if not agents_data:
             return {"students": [], "relationships": []}
-        
-        # 构建学生列表
-        students = []
-        for agent in agents_data:
-            students.append({
+
+        students = [
+            {
                 "id": agent.get("id"),
                 "name": agent.get("name"),
                 "score": float(agent.get("score", 0)),
                 "mood": float(agent.get("mood", 0.5)),
-            })
-        
-        # 构建关系列表（简单模拟）
-        relationships = []
-        for i, agent1 in enumerate(agents_data):
-            for j, agent2 in enumerate(agents_data):
-                if i < j:
-                    # 简单的关系判断
-                    score_diff = abs(float(agent1.get("score", 0)) - 
-                                   float(agent2.get("score", 0)))
-                    if score_diff < 50:
-                        rel_type = "help"
-                    elif score_diff > 100:
-                        rel_type = "compete"
-                    else:
-                        rel_type = "social"
-                    
+            }
+            for agent in agents_data
+        ]
+
+        # 真实关系系统：优先读取 agent 的 relationship_manager
+        relationships: list[dict[str, Any]] = []
+        manager_by_id = {
+            a.id: a.relationship_manager for a in self.agents
+            if getattr(a, "relationship_manager", None) is not None
+        }
+        if manager_by_id:
+            seen: set[tuple[str, str]] = set()
+            for agent_id, rm in manager_by_id.items():
+                for rel in rm.relationships.values():
+                    key = tuple(sorted((agent_id, rel.agent_id)))
+                    if key in seen:
+                        continue
+                    seen.add(key)
                     relationships.append({
-                        "source_id": agent1.get("id"),
-                        "target_id": agent2.get("id"),
-                        "type": rel_type,
-                        "strength": 1,
+                        "source_id": agent_id,
+                        "target_id": rel.agent_id,
+                        "type": rel.relation_type.value,
+                        "strength": round(rel.value, 3),
                     })
-        
+
+        # 回退：基于分数差的启发式
+        if not relationships:
+            for i, agent1 in enumerate(agents_data):
+                for j, agent2 in enumerate(agents_data):
+                    if i < j:
+                        score_diff = abs(float(agent1.get("score", 0)) - float(agent2.get("score", 0)))
+                        if score_diff < 50:
+                            rel_type = "help"
+                        elif score_diff > 100:
+                            rel_type = "compete"
+                        else:
+                            rel_type = "social"
+                        relationships.append({
+                            "source_id": agent1.get("id"),
+                            "target_id": agent2.get("id"),
+                            "type": rel_type,
+                            "strength": 1,
+                        })
+
         return {"students": students, "relationships": relationships}
 
     def compute_day_summary(
@@ -834,6 +849,7 @@ class SimulationService:
             llm_batch_size=self.llm_batch_size,
             snapshot_callback=self._maybe_save_rewind_snapshot,
             rewind_day=self.runtime.rewind_day,
+            enable_relationships=True,
         )
 
     # === 引擎事件 handlers（广播/落盘/日志等副作用） ===

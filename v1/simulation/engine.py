@@ -142,6 +142,7 @@ class SimulationEngine:
         llm_batch_size: int = 4,
         snapshot_callback: Optional[Callable[[int, list], Awaitable[None]]] = None,
         rewind_day: int = 180,
+        enable_relationships: bool = False,
     ) -> dict[str, Any]:
         """执行一条时间线。
 
@@ -168,6 +169,13 @@ class SimulationEngine:
         # 不 seed 会导致同 rng_seed 下运行结果不可复现（复现性承诺见 README）。
         if self.rng_seed is not None:
             random.seed(self.rng_seed)
+
+        # 关系系统（可选启用：初始化关系网并注入 agent）
+        if enable_relationships:
+            from v1.simulation.relationship import initialize_relationships
+            managers = initialize_relationships(agents, rng_seed=self.rng_seed)
+            for agent in agents:
+                agent.relationship_manager = managers[agent.id]
 
         for day in range(start_day, end_day + 1):
             # === 暂停 / 单步控制 ===
@@ -345,6 +353,18 @@ class SimulationEngine:
                     peer = self._rng.choice([a for a in agents if a.id != agent.id])
                     await agent.interact_with_peer(peer)
                     peer_interactions_count += 1
+                    # 关系系统：互动加深关系（双向）
+                    if (
+                        enable_relationships
+                        and agent.relationship_manager is not None
+                        and peer.relationship_manager is not None
+                    ):
+                        agent.relationship_manager.update_relationship(
+                            peer.id, delta=0.02, reason="peer_interaction"
+                        )
+                        peer.relationship_manager.update_relationship(
+                            agent.id, delta=0.02, reason="peer_interaction"
+                        )
                 if request_interval_seconds > 0:
                     await asyncio.sleep(request_interval_seconds)
 
