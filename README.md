@@ -10,20 +10,25 @@
 HadWeKnown/
 ├── backend/              # FastAPI 后端（REST API + WebSocket）
 │   ├── routers/          # API 路由
-│   ├── services/         # 业务逻辑
-│   │   ├── simulation_service.py    # 仿真门面
+│   ├── services/         # 业务逻辑（薄门面 + 引擎事件 handler）
+│   │   ├── simulation_service.py    # 仿真编排/查询（事件订阅广播、落盘）
 │   │   ├── session_service.py       # 会话管理
 │   │   ├── replay_service.py        # 回放数据
-│   │   ├── simulation_controller.py # 仿真控制
+│   │   ├── simulation_controller.py # 仿真控制（暂停/单步/停止/速度）
 │   │   ├── analysis_service.py      # 分析服务
 │   │   └── snapshot_service.py      # 快照管理
-│   └── llm/              # LLM 集成（缓存/熔断/限流）
+│   └── ws/               # WebSocket（支持 ?timeline=A/B 订阅过滤）
 ├── frontend/             # React + Vite 前端可视化
-├── v1/                   # 核心模拟引擎
+├── v1/                   # 核心模拟引擎（无 FastAPI 依赖，可 CLI 独立运行）
 │   ├── agents/           # Agent 定义
 │   ├── blocks/           # 决策模块
 │   ├── memory/           # 三层记忆系统
-│   ├── simulation/       # 模拟运行器
+│   ├── simulation/
+│   │   ├── engine.py          # 唯一每日循环（暂停/重试/事件驱动）
+│   │   ├── event_bus.py       # 事件总线（引擎 -> 广播/落盘/日志解耦）
+│   │   ├── llm.py             # 唯一 LLM 体系（限流/熔断/语义缓存）
+│   │   ├── relationship.py    # 关系系统（Web 模拟默认启用）
+│   │   └── run.py             # CLI 入口（内部复用 engine）
 │   ├── analysis/         # 分析模块
 │   │   ├── causal_chain.py    # 因果链分析
 │   │   ├── group_stats.py     # 群体统计
