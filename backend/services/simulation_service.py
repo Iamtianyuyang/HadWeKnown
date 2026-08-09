@@ -252,6 +252,35 @@ class SimulationService:
             return self.latest_day_update.get("agents", [])
         return self.list_agent_roster()
 
+    def get_agent(self, agent_id: str, timeline: str = "current") -> dict[str, Any] | None:
+        """获取单个 agent 状态。
+
+        timeline: current（进行中/最新线）/ A / B。指定时间线时从该线
+        最后一天的 replay live_update 读取。
+        """
+        if str(timeline).upper() == "CURRENT":
+            update = self.in_progress_day_update or self.latest_day_update
+            if update:
+                for agent in update.get("agents", []):
+                    if agent.get("id") == agent_id:
+                        return agent
+            return None
+
+        key = str(timeline).upper()
+        if key not in {"A", "B"}:
+            return None
+        days = self.replay_days.get(key, []) or self.list_replay_days(key)
+        if not days:
+            return None
+        payload = self.get_replay_day(key, max(days))
+        if not payload:
+            return None
+        update = payload.get("live_update") or {}
+        for agent in update.get("agents", []):
+            if agent.get("id") == agent_id:
+                return agent
+        return None
+
     def list_agent_roster(self) -> list[dict[str, Any]]:
         return self._build_static_agent_state_rows()
 
@@ -658,7 +687,74 @@ class SimulationService:
         return self.session_service.save_current(session_id=session_id, name=name)
 
     def load_session(self, session_id: str) -> bool:
-        return self.session_service.load(session_id)
+        success = self.session_service.load(session_id)
+        if success:
+            self._rebuild_memory_from_output()
+        return success
+
+    def _rebuild_memory_from_output(self) -> None:
+        """从 output_dir 的 results.json / replay 重建内存数据。
+
+        加载会话只恢复文件；此方法重建 results_store / timeline_payloads /
+        latest_day_update，使 history / heatmap / day-summary 等内存接口可用。
+        """
+        self.results_store = {"A": {}, "B": {}}
+        self.timeline_payloads = {}
+        for timeline in ("A", "B"):
+            path = self.output_dir / f"timeline_{timeline.lower()}" / "results.json"
+            if not path.exists():
+                continue
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            self.timeline_payloads[timeline] = payload
+            for row in payload.get("daily", []):
+                aid = row.get("agent_id")
+                if not aid:
+                    continue
+                self.results_store[timeline].setdefault(aid, []).append({
+                    "day": row.get("day"),
+                    "name": row.get("name"),
+                    "score": row.get("daily_score"),
+                    "exam_score": row.get("exam_score"),
+                    "mood": row.get("mood"),
+                    "score_delta": row.get("score_delta"),
+                    "anxiety_level": row.get("anxiety_level"),
+                    "sleep_hours": row.get("sleep_hours"),
+                    "study_hours": row.get("study_hours"),
+                    "entertainment_activity": row.get("entertainment_activity"),
+                    "decision": row.get("decision"),
+                    "future_memory": row.get("future_memory"),
+                    "exam_label": row.get("exam_label"),
+                })
+
+        # 重建 replay 索引与最新日状态（供 get_agent / day-summary 使用）
+        self.replay_days = {"A": [], "B": []}
+        for timeline in ("A", "B"):
+            self.replay_days[timeline] = self.replay_service.list_days(timeline)
+        self.latest_day_update = None
+        self.in_progress_day_update = None
+        for timeline in ("A", "B"):
+            days = self.replay_days.get(timeline, [])
+            if not days:
+                continue
+            payload = self.get_replay_day(timeline, max(days))
+            if payload and payload.get("live_update"):
+                self.latest_day_update = payload["live_update"]
+
+        # sim_state 摘要（供前端状态机）
+        if self.timeline_payloads:
+            a_payload = self.timeline_payloads.get("A")
+            if a_payload:
+                has_b = "B" in self.timeline_payloads
+                self.sim_state.update({
+                    "status": "done" if has_b else "done_a",
+                    "timeline": "B" if has_b else "A",
+                    "current_day": int(a_payload.get("end_day") or 0),
+                    "total_days": int(a_payload.get("end_day") or 0),
+                    "total_agents": len(self.results_store.get("A", {})),
+                })
 
     def delete_session(self, session_id: str) -> bool:
         return self.session_service.delete(session_id)
@@ -1081,6 +1177,14 @@ class SimulationService:
         self.stop_requested = False
         self.logs = []
         self.log_seq = 0
+        # 新一轮模拟清空上一轮的老师互动（避免污染新结果）
+        self.teacher_interactions = {"A": [], "B": []}
+        try:
+            tpath = self._teacher_file_path()
+            if tpath.exists():
+                tpath.unlink()
+        except Exception:
+            pass
 
         self.runtime = self._resolve_runtime(
             start_day,

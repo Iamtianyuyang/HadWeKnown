@@ -26,13 +26,11 @@ async def get_relationships():
 
 
 @router.get("/{agent_id}")
-async def get_agent(agent_id: str):
-    if simulation_service.latest_day_update is None:
-        raise HTTPException(status_code=404, detail="No day update yet")
-    for agent in simulation_service.latest_day_update.get("agents", []):
-        if agent["id"] == agent_id:
-            return agent
-    raise HTTPException(status_code=404, detail="Agent not found")
+async def get_agent(agent_id: str, timeline: str = Query("current")):
+    agent = simulation_service.get_agent(agent_id, timeline)
+    if agent is None:
+        raise HTTPException(status_code=404, detail=f"Agent not found (timeline={timeline})")
+    return agent
 
 
 @router.get("/{agent_id}/history")

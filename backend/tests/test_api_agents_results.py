@@ -41,7 +41,31 @@ class TestAgentsAPI:
         client, _ = api_client
         resp = client.get("/agents/nonexistent")
         assert resp.status_code == 404
-        assert "No day update yet" in resp.json()["detail"]
+
+    def test_get_agent_timeline_param(self, api_client):
+        """指定时间线读取 agent（从该线最后一天 replay live_update）。"""
+        client, svc = api_client
+        # 构造 A 线 replay 数据
+        svc.results_store["A"]["agent_001"] = [{"day": 1, "agent_id": "agent_001", "name": "n", "score": 500.0}]
+        svc.replay_days = {"A": [1], "B": []}
+        import json as _json
+        from pathlib import Path
+        replay_dir = svc.output_dir / "timeline_a" / "replay"
+        replay_dir.mkdir(parents=True, exist_ok=True)
+        (replay_dir / "day_001.json").write_text(
+            _json.dumps({
+                "timeline": "A", "day": 1,
+                "live_update": {"day": 1, "timeline": "A", "agents": [
+                    {"id": "agent_001", "name": "学生甲", "score": 500.0, "mood": 0.6},
+                ]},
+            }, ensure_ascii=False), encoding="utf-8"
+        )
+        resp = client.get("/agents/agent_001", params={"timeline": "A"})
+        assert resp.status_code == 200
+        assert resp.json()["name"] == "学生甲"
+        # 无效时间线 -> 404
+        resp = client.get("/agents/agent_001", params={"timeline": "Z"})
+        assert resp.status_code == 404
 
     def test_get_agent_after_update(self, api_client):
         client, svc = api_client
