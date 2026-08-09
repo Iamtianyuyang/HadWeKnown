@@ -47,16 +47,16 @@ class TestSimulationController:
         assert ctrl.current_speed == "normal"
 
     def test_delay_property(self):
-        """当前实现所有速度档位 delay 均为 0（保证仿真最快速度）。"""
+        """速度档位对应真实的帧间延迟（normal 最慢，max 最快）。"""
         ctrl = SimulationController()
-        assert ctrl.delay == 0.0
+        assert ctrl.delay == 2.0
         ctrl.set_speed("fast")
-        assert ctrl.delay == 0.0
+        assert ctrl.delay == 0.5
         ctrl.set_speed("max")
-        assert ctrl.delay == 0.0
+        assert ctrl.delay == 0.05
         # 非法速度不改变 delay
         ctrl.set_speed("turbo")
-        assert ctrl.delay == 0.0
+        assert ctrl.delay == 0.05
 
     def test_step_once_no_task(self):
         ctrl = SimulationController()

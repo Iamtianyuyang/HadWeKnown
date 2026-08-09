@@ -146,6 +146,23 @@ class TestSimulationStatus:
         assert client.post("/simulation/reset").json()["message"] == "已重置"
         assert svc.sim_state["status"] == "idle"
 
+    def test_step_once(self, api_client):
+        """暂停状态下单步推进一天。"""
+        client, svc = api_client
+        # 未运行时报错提示
+        resp = client.post("/simulation/step-once")
+        assert "没有运行中" in resp.json()["message"]
+        # 启动后暂停，再单步
+        client.post("/simulation/start", json={"end_day": 5})
+        client.post("/simulation/pause")
+        assert svc.sim_state["status"] == "paused"
+        resp = client.post("/simulation/step-once")
+        assert resp.status_code == 200
+        assert resp.json()["message"] == "单步执行已触发"
+        # 清理：停止模拟
+        client.post("/simulation/resume")
+        client.post("/simulation/stop")
+
     def test_set_speed(self, api_client):
         client, _ = api_client
         assert client.post("/simulation/speed", json={"speed": "fast"}).json()["message"] == "速度已切换为 fast"

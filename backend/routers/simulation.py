@@ -125,6 +125,12 @@ async def set_speed(payload: SpeedRequest):
     return simulation_service.set_speed(payload.speed)
 
 
+@router.post("/step-once")
+async def step_once():
+    """暂停状态下单步推进一天（暂停时可用）。"""
+    return simulation_service.step_once()
+
+
 # === 回放会话管理 API ===
 
 @router.get("/sessions")

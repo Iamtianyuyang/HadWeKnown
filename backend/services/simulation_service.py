@@ -75,12 +75,6 @@ class SimulationService:
         self.controller = SimulationController()
         self.controller.set_state_ref(self.sim_state)
         self.controller.set_log_callback(self._push_log)
-        
-        self.current_speed = self.controller.current_speed
-        self.pause_flag = self.controller.pause_flag
-        self.step_once_budget = self.controller.step_once_budget
-        self.stop_requested = self.controller.stop_requested
-        self.task = self.controller.task
 
         self.agents: list[StudentAgent] = []
         self.llm: Any = None
@@ -108,6 +102,54 @@ class SimulationService:
 
         # Set up log callback for LLM logs
         self._setup_llm_logging()
+
+    # === 控制状态委托：统一读写 SimulationController，避免值拷贝不同步 ===
+    # （此前在 __init__ 中值拷贝 controller 的 pause_flag/stop_requested 等，
+    #   导致 pause/stop 后循环仍读旧值：暂停不生效、stop 状态误判为 error）
+
+    @property
+    def current_speed(self) -> str:
+        return self.controller.current_speed
+
+    @current_speed.setter
+    def current_speed(self, value: str) -> None:
+        self.controller.current_speed = value
+
+    @property
+    def pause_flag(self) -> bool:
+        return self.controller.pause_flag
+
+    @pause_flag.setter
+    def pause_flag(self, value: bool) -> None:
+        self.controller.pause_flag = value
+
+    @property
+    def step_once_budget(self) -> int:
+        return self.controller.step_once_budget
+
+    @step_once_budget.setter
+    def step_once_budget(self, value: int) -> None:
+        self.controller.step_once_budget = value
+
+    @property
+    def stop_requested(self) -> bool:
+        return self.controller.stop_requested
+
+    @stop_requested.setter
+    def stop_requested(self, value: bool) -> None:
+        self.controller.stop_requested = value
+
+    @property
+    def task(self):
+        return self.controller.task
+
+    @task.setter
+    def task(self, value) -> None:
+        self.controller.task = value
+
+    @property
+    def delay(self) -> float:
+        return self.controller.delay
 
     def _setup_llm_logging(self) -> None:
         """Set up LLM log callback to forward logs to webui."""
@@ -564,101 +606,6 @@ class SimulationService:
             future_memory=(row or {}).get("future_memory", data.get("future_memory")),
             recent_teacher_interactions=recent_teacher,
         )
-
-    async def _simulate_agent_day(
-        self,
-        agent: StudentAgent,
-        context: str,
-        day: int,
-        exam_label: str | None,
-        env: Any,
-        previous_daily_score: float,
-    ) -> tuple[StudentAgent, dict[str, Any], AgentState]:
-        try:
-            decision = await agent.run(context)
-        except asyncio.CancelledError:
-            if self.stop_requested:
-                raise
-            agent.custom_data_pool.setdefault("anxiety_level", float(agent.profile.get("personality", {}).get("anxiety", 0.5)))
-            agent.custom_data_pool.setdefault("sleep_hours", 6.5)
-            decision = _fallback_decision(agent, context)
-            agent.study_block.update_from_decision(decision, context)
-            self._push_log("warn", f"{agent.name} 的 LLM 请求被取消，已回退到默认决策", agent_id=agent.id, day=day)
-        except Exception as exc:
-            agent.custom_data_pool.setdefault("anxiety_level", float(agent.profile.get("personality", {}).get("anxiety", 0.5)))
-            agent.custom_data_pool.setdefault("sleep_hours", 6.5)
-            decision = _fallback_decision(agent, context)
-            agent.study_block.update_from_decision(decision, context)
-            self._push_log("warn", f"{agent.name} 的 LLM 请求失败，已回退到默认决策: {exc}", agent_id=agent.id, day=day)
-
-        exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile) if exam_label else None
-        current_score = float(agent.custom_data_pool["score"])
-        delta = round(current_score - previous_daily_score, 2)
-        entertainment_activity = self._entertainment_activity(_decision_text(decision))
-
-        row = {
-            "day": day,
-            "agent_id": agent.id,
-            "name": agent.name,
-            "decision": _decision_text(decision),
-            "daily_score": round(current_score, 2),
-            "score": round(current_score, 2),
-            "score_delta": delta,
-            "mood": round(float(agent.custom_data_pool["mood"]), 4),
-            "anxiety_level": round(float(agent.custom_data_pool.get("anxiety_level", 0.5)), 4),
-            "sleep_hours": round(float(agent.custom_data_pool.get("sleep_hours", 6.5)), 2),
-            "study_hours": round(float(agent.custom_data_pool.get("study_hours", 8.0)), 2),
-            "entertainment_activity": entertainment_activity,
-            "exam_label": exam_label,
-            "exam_score": exam_score,
-            "future_memory": agent.custom_data_pool.get("future_memory"),
-            "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
-        }
-
-        subject_scores = None
-        weak_subjects = None
-        if hasattr(agent, 'subject_manager') and agent.subject_manager:
-            subject_scores = agent.subject_manager.to_dict()
-            weak_subjects = agent.subject_manager.get_weak_subjects()
-
-        cheating_result = None
-        emotional_valence = None
-        if 'subject_scores' in row:
-            subject_scores = row.get('subject_scores')
-            weak_subjects = [k for k, v in (subject_scores or {}).items() if v.get('is_weak')]
-            cheating_result = row.get('cheating_result')
-            emotional_valence = row.get('emotional_valence')
-
-        state = AgentState(
-            id=agent.id,
-            name=agent.name,
-            archetype=agent.profile.get("archetype", ""),
-            score=row["daily_score"],
-            mood=row["mood"],
-            study_hours=float(row["study_hours"]),
-            exam_score=row["exam_score"],
-            score_delta=row["score_delta"],
-            anxiety_level=row["anxiety_level"],
-            sleep_hours=row["sleep_hours"],
-            entertainment_activity=row["entertainment_activity"],
-            day=day,
-            last_decision=_decision_text(decision),
-            future_memory=row["future_memory"],
-            subject_scores=subject_scores,
-            weak_subjects=weak_subjects,
-            cheating_result=cheating_result,
-            emotional_valence=emotional_valence,
-            exam_difficulty=row.get("exam_difficulty") or agent.custom_data_pool.get("exam_difficulty"),
-            motivation=float(agent.custom_data_pool.get("motivation", 0.6)),
-            confidence=float(agent.custom_data_pool.get("confidence", 0.55)),
-            stress_response=str(agent.custom_data_pool.get("stress_response", "stabilizing")),
-            teacher_trust=float(agent.custom_data_pool.get("teacher_trust", 0.5)),
-            strategy_clarity=float(agent.custom_data_pool.get("strategy_clarity", 0.5)),
-            fatigue=float(agent.custom_data_pool.get("fatigue", 0.35)),
-            discipline_risk=float(agent.custom_data_pool.get("discipline_risk", 0.3)),
-            support_need=float(agent.custom_data_pool.get("support_need", 0.4)),
-        )
-        return agent, row, state
 
     def _build_agent_day_result_from_current_state(
         self,
@@ -1174,6 +1121,17 @@ class SimulationService:
                         cheating_result = row.get('cheating_result')
                         emotional_valence = row.get('emotional_valence')
 
+                    # 与非 batch 分支保持一致的字段（含软状态与老师互动）
+                    recent_teacher = self._recent_teacher_events_for_agent(agent.id, timeline)
+                    if recent_teacher:
+                        row["recent_teacher_interactions"] = recent_teacher
+                        for ti in recent_teacher:
+                            if ti.get("scope") == "class" or agent.id in ti.get("target_agent_ids", []):
+                                agent.custom_data_pool["pending_teacher_effect"] = {
+                                    "motivation": 0.08,
+                                    "confidence": 0.06,
+                                }
+
                     state = AgentState(
                         id=agent.id,
                         name=agent.name,
@@ -1193,6 +1151,16 @@ class SimulationService:
                         weak_subjects=weak_subjects,
                         cheating_result=cheating_result,
                         emotional_valence=emotional_valence,
+                        exam_difficulty=row.get("exam_difficulty") or agent.custom_data_pool.get("exam_difficulty"),
+                        motivation=float(agent.custom_data_pool.get("motivation", 0.6)),
+                        confidence=float(agent.custom_data_pool.get("confidence", 0.55)),
+                        stress_response=str(agent.custom_data_pool.get("stress_response", "stabilizing")),
+                        teacher_trust=float(agent.custom_data_pool.get("teacher_trust", 0.5)),
+                        strategy_clarity=float(agent.custom_data_pool.get("strategy_clarity", 0.5)),
+                        fatigue=float(agent.custom_data_pool.get("fatigue", 0.35)),
+                        discipline_risk=float(agent.custom_data_pool.get("discipline_risk", 0.3)),
+                        support_need=float(agent.custom_data_pool.get("support_need", 0.4)),
+                        recent_teacher_interactions=recent_teacher or None,
                     )
                     agent_results.append((agent, row, state))
                     partial_state_by_id[agent.id] = state
@@ -1481,7 +1449,7 @@ class SimulationService:
                     "score": round(float(agent.custom_data_pool["score"]), 2),
                     "final_exam_score": final_exam,
                     "avg_mood": round(avg_mood, 4),
-                    "decision_day_180": next((r["decision"] for r in rows if r["day"] == 180), ""),
+                    "decision_day_rewind": next((r["decision"] for r in rows if r["day"] == self.runtime.rewind_day), ""),
                     "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
                 }
             )
@@ -1550,7 +1518,8 @@ class SimulationService:
         self._prepare_replay_dir("B", clear=True)
 
         # 测试模式下使用最快速度
-        if self.llm and hasattr(self.llm, 'provider') and self.llm.provider == 'mock':
+        # rule_based / mock provider 均为本地确定性实现，无需等待真实 API，直接拉满速度
+        if self.llm and getattr(self.llm, 'provider', '') in ('mock', 'rule_based'):
             self.controller.set_speed('max')
         self.task = asyncio.create_task(self._run_a_flow())
         self.controller.task = self.task
