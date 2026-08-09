@@ -54,12 +54,13 @@ async def generate_regret(
             f"{turning_points}\n"
             "返回JSON: biggest_regret,key_change"
         )
-        raw = await llm_client.acompletion(prompt)
         try:
+            raw = await llm_client.acompletion(prompt)
             parsed = json.loads(raw)
             regret = str(parsed.get("biggest_regret", "复习节奏不稳定"))
             change = str(parsed.get("key_change", "更早修正薄弱科目"))
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, Exception):
+            # LLM 失败/解析失败：回退到确定性文案，保证 B 线可启动
             regret = "在焦虑时没有及时调整复习节奏"
             change = "更早聚焦最薄弱环节并坚持复盘"
     else:

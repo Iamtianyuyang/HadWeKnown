@@ -608,6 +608,9 @@ class SimulationService:
         agent_cfgs = self.load_agents(self.config_dir / "agents")
         score_model = cfg.get("score_model", {}) or {}
         factor_graph = FactorGraph()
+        # 记忆落盘目录（与 CLI 对齐；会话保存时随 memory 目录一起复制）
+        memory_dir = self.output_dir / "memory"
+        memory_dir.mkdir(parents=True, exist_ok=True)
         agents: list[StudentAgent] = []
         for idx, a in enumerate(agent_cfgs):
             agents.append(
@@ -620,6 +623,7 @@ class SimulationService:
                     rng_seed=None if rng_seed is None else rng_seed + idx,
                     score_model=score_model,
                     factor_graph=factor_graph,
+                    memory_dir=memory_dir,
                 )
             )
         self.llm = llm
@@ -758,6 +762,18 @@ class SimulationService:
 
     def delete_session(self, session_id: str) -> bool:
         return self.session_service.delete(session_id)
+
+    def _prune_auto_sessions(self, keep: int = 3) -> None:
+        """限制自动保存（auto_* 前缀）会话数量，避免无限累积。"""
+        try:
+            auto = [
+                s for s in self.session_service.list_all()
+                if (s.get("name") or "").startswith(("auto_run_", "auto_complete_"))
+            ]
+            for s in sorted(auto, key=lambda x: x.get("created_at", ""), reverse=True)[keep:]:
+                self.session_service.delete(s["id"])
+        except Exception:
+            pass
 
     def get_session_replay_day(self, session_id: str, timeline: str, day: int) -> dict[str, Any] | None:
         return self.session_service.get_replay_day(session_id, timeline, day)
@@ -1140,6 +1156,10 @@ class SimulationService:
         )
         self._persist_day_replay(timeline, day, rich_day_payload)
         await manager.broadcast(self.latest_day_update)
+        # 记忆落盘（与 CLI 对齐）
+        for agent in self.agents:
+            if hasattr(agent.memory, "_save_to_file"):
+                agent.memory._save_to_file()
         self._push_log(
             "info", f"Day {day} 完成", timeline=timeline, day=day,
             agents=len(day_agents), event=exam_label,
@@ -1251,9 +1271,10 @@ class SimulationService:
             await self._run_timeline("A", self.runtime.start_day, self.runtime.end_day)
             self.sim_state["status"] = "done_a"
             self._push_log("info", "Timeline A 完成，等待回溯启动", timeline="A", day=self.runtime.end_day)
-            # 自动保存 Timeline A 到会话
+            # 自动保存 Timeline A 到会话（限量，避免无限累积）
             try:
                 session = self.save_current_to_session(name=f"auto_run_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}")
+                self._prune_auto_sessions(keep=3)
                 self._push_log("info", f"Timeline A 已自动保存到会话: {session.get('id')}", timeline="A", day=self.runtime.end_day)
             except Exception as save_exc:
                 self._push_log("warn", f"自动保存会话失败: {save_exc}", timeline="A", day=self.runtime.end_day)
@@ -1340,9 +1361,10 @@ class SimulationService:
             await self._run_timeline("B", self.runtime.rewind_day, self.runtime.end_day)
             self.sim_state["status"] = "done"
             self._push_log("info", "A/B 全流程完成", timeline="B", day=self.runtime.end_day)
-            # 自动保存完整 A/B 流程到会话
+            # 自动保存完整 A/B 流程到会话（限量，避免无限累积）
             try:
                 session = self.save_current_to_session(name=f"auto_complete_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}")
+                self._prune_auto_sessions(keep=3)
                 self._push_log("info", f"完整 A/B 流程已自动保存到会话: {session.get('id')}", timeline="B", day=self.runtime.end_day)
             except Exception as save_exc:
                 self._push_log("warn", f"自动保存会话失败: {save_exc}", timeline="B", day=self.runtime.end_day)

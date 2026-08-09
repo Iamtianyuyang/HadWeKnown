@@ -270,6 +270,14 @@ class SimulationEngine:
                         responses = await agents[0].llm.acompletion_batch(prompts)
                     except Exception as exc:
                         self._push_retry_log(timeline, day, batch, exc)
+                        # 批量失败：逐 agent 发重试事件（进入 Web 日志面板/状态标记）
+                        for batch_agent, _ in batch:
+                            await self.event_bus.emit(AGENT_RETRYING, {
+                                "timeline": timeline,
+                                "day": day,
+                                "agent_id": batch_agent.id,
+                                "reason": f"batch 请求失败: {exc}",
+                            })
                         responses = [None] * len(batch)
                     all_decisions.extend(responses)
 
