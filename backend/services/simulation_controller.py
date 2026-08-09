@@ -40,6 +40,9 @@ class SimulationController:
         return {"message": "已暂停"}
 
     def resume(self) -> dict[str, str]:
+        if self.task and self.task.done():
+            self._log("info", "模拟已完成，无需恢复")
+            return {"message": "模拟已完成，无需恢复"}
         self.pause_flag = False
         self.step_once_budget = 0
         self._state["status"] = "running"

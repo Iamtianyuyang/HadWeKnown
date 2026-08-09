@@ -31,12 +31,6 @@ def _decision_text(decision) -> str:
     return str(decision or "").strip()
 
 
-def _fallback_decision(agent, context):
-    """LLM 失败时的兜底决策（对齐 v1 StudyBlock.forward 的容错路径）。"""
-    from v1.blocks.decision_schema import Decision
-    return Decision.from_json(
-        "", profile=agent.profile, pool=agent.custom_data_pool, context=context
-    )
 
 
 @dataclass
@@ -167,54 +161,7 @@ class SimulationService:
             day=self.sim_state.get("current_day"),
         )
 
-    @staticmethod
-    async def _gather_with_limit(coros: list[Any], limit: int) -> list[Any]:
-        safe_limit = max(1, int(limit))
-        if safe_limit <= 1:
-            out: list[Any] = []
-            for coro in coros:
-                out.append(await coro)
-            return out
 
-        semaphore = asyncio.Semaphore(safe_limit)
-
-        async def _runner(coro: Any) -> Any:
-            async with semaphore:
-                return await coro
-
-        return await asyncio.gather(*[_runner(c) for c in coros])
-
-    @staticmethod
-    def _entertainment_activity(decision: str) -> str:
-        text = (decision or "").strip()
-        if not text:
-            return "未记录"
-        keywords = {
-            # 课堂小动作（低风险）
-            "课堂发呆": ["发呆", "走神", "开小差", "胡思乱想", "分心", "没听", "没学", "荒废", "乱画", "涂鸦"],
-            "课堂睡觉": ["课上睡觉", "课堂睡觉", "趴桌子", "假睡"],
-            "课堂听音乐": ["听音乐", "戴耳机", "耳机"],
-            "课堂看小说": ["看小说", "漫画", "课本里"],
-            "课堂传纸条": ["传纸条", "邻座", "小声讨论"],
-            # 课堂小动作（中风险）
-            "课堂玩手机": ["玩手机", "刷手机", "抽屉里", "书本下", "查题"],
-            # 娱乐活动
-            "旅游出行": ["旅游", "旅行", "出去玩", "去玩", "逛街", "爬山", "公园", "出游", "度假", "参观"],
-            "游戏娱乐": ["游戏", "打游戏", "玩游戏", "手游", "电脑游戏"],
-            "视频娱乐": ["刷视频", "追剧", "看电影", "看剧", "综艺", "短视频"],
-            "阅读娱乐": ["看小说", "漫画", "课外书"],
-            "体育运动": ["跑步", "运动", "打球", "健身", "篮球", "足球", "羽毛球", "游泳", "骑车", "跑操"],
-            "社交活动": ["聊天", "同学", "朋友", "社交", "聚会", "聚餐", "打电话", "视频", "约会", "早恋"],
-            "休息恢复": ["休息", "睡觉", "午休", "早睡", "睡眠", "躺平", "补觉", "散步", "校园散步", "什么也不做"],
-            # 学习活动
-            "课堂学习": ["听课", "上课", "听讲", "课堂", "老师", "问老师", "提问"],
-            "自习复习": ["自习", "复习", "刷题", "做题", "练习", "错题", "巩固", "看书", "整理笔记", "专项", "复盘"],
-        }
-        # 按顺序匹配，优先匹配更具体的类别
-        for label, words in keywords.items():
-            if any(w in text for w in words):
-                return label
-        return "学习复盘"
 
     @staticmethod
     def _compact_log_message(level: str, message: str) -> str:
@@ -581,165 +528,11 @@ class SimulationService:
             recent_teacher_interactions=recent_teacher,
         )
 
-    def _build_agent_day_result_from_current_state(
-        self,
-        agent: StudentAgent,
-        decision: str,
-        day: int,
-        exam_label: str | None,
-        env: Any,
-        previous_daily_score: float,
-    ) -> tuple[StudentAgent, dict[str, Any], AgentState]:
-        exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile) if exam_label else None
-        current_score = float(agent.custom_data_pool["score"])
-        delta = round(current_score - previous_daily_score, 2)
-        entertainment_activity = self._entertainment_activity(_decision_text(decision))
 
-        row = {
-            "day": day,
-            "agent_id": agent.id,
-            "name": agent.name,
-            "decision": _decision_text(decision),
-            "daily_score": round(current_score, 2),
-            "score": round(current_score, 2),
-            "score_delta": delta,
-            "mood": round(float(agent.custom_data_pool["mood"]), 4),
-            "anxiety_level": round(float(agent.custom_data_pool.get("anxiety_level", 0.5)), 4),
-            "sleep_hours": round(float(agent.custom_data_pool.get("sleep_hours", 6.5)), 2),
-            "study_hours": round(float(agent.custom_data_pool.get("study_hours", 8.0)), 2),
-            "entertainment_activity": entertainment_activity,
-            "exam_label": exam_label,
-            "exam_score": exam_score,
-            "future_memory": agent.custom_data_pool.get("future_memory"),
-            "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
-        }
 
-        subject_scores = None
-        weak_subjects = None
-        if hasattr(agent, 'subject_manager') and agent.subject_manager:
-            subject_scores = agent.subject_manager.to_dict()
-            weak_subjects = agent.subject_manager.get_weak_subjects()
 
-        cheating_result = None
-        emotional_valence = None
-        if 'subject_scores' in row:
-            subject_scores = row.get('subject_scores')
-            weak_subjects = [k for k, v in (subject_scores or {}).items() if v.get('is_weak')]
-            cheating_result = row.get('cheating_result')
-            emotional_valence = row.get('emotional_valence')
 
-        timeline = self.sim_state.get("timeline", "A")
-        row["recent_teacher_interactions"] = self._recent_teacher_events_for_agent(agent.id, timeline)
-        if row.get("recent_teacher_interactions"):
-            agent.custom_data_pool["recent_teacher_interactions"] = row["recent_teacher_interactions"]
-            for ti in row["recent_teacher_interactions"]:
-                if ti.get("scope") == "class" or agent.id in ti.get("target_agent_ids", []):
-                    agent.custom_data_pool["pending_teacher_effect"] = {
-                        "motivation": 0.08,
-                        "confidence": 0.06,
-                    }
 
-        state = AgentState(
-            id=agent.id,
-            name=agent.name,
-            archetype=agent.profile.get("archetype", ""),
-            score=row["daily_score"],
-            mood=row["mood"],
-            study_hours=float(row["study_hours"]),
-            exam_score=row["exam_score"],
-            score_delta=row["score_delta"],
-            anxiety_level=row["anxiety_level"],
-            sleep_hours=row["sleep_hours"],
-            entertainment_activity=row["entertainment_activity"],
-            day=day,
-            last_decision=_decision_text(decision),
-            future_memory=row["future_memory"],
-            subject_scores=subject_scores,
-            weak_subjects=weak_subjects,
-            cheating_result=cheating_result,
-            emotional_valence=emotional_valence,
-            exam_difficulty=row.get("exam_difficulty") or agent.custom_data_pool.get("exam_difficulty"),
-            motivation=float(agent.custom_data_pool.get("motivation", 0.6)),
-            confidence=float(agent.custom_data_pool.get("confidence", 0.55)),
-            stress_response=str(agent.custom_data_pool.get("stress_response", "stabilizing")),
-            teacher_trust=float(agent.custom_data_pool.get("teacher_trust", 0.5)),
-            strategy_clarity=float(agent.custom_data_pool.get("strategy_clarity", 0.5)),
-            fatigue=float(agent.custom_data_pool.get("fatigue", 0.35)),
-            discipline_risk=float(agent.custom_data_pool.get("discipline_risk", 0.3)),
-            support_need=float(agent.custom_data_pool.get("support_need", 0.4)),
-            recent_teacher_interactions=row.get("recent_teacher_interactions"),
-        )
-        return agent, row, state
-
-    @staticmethod
-    def _snapshot_agent_runtime(agent: StudentAgent) -> dict[str, Any]:
-        return {
-            "custom_data_pool": copy.deepcopy(agent.custom_data_pool),
-            "subject_manager": copy.deepcopy(getattr(agent, "subject_manager", None)),
-            "memory": copy.deepcopy(getattr(agent, "memory", None)),
-        }
-
-    @staticmethod
-    def _restore_agent_runtime(agent: StudentAgent, snapshot: dict[str, Any]) -> None:
-        agent.custom_data_pool = copy.deepcopy(snapshot["custom_data_pool"])
-        if "subject_manager" in snapshot:
-            agent.subject_manager = copy.deepcopy(snapshot["subject_manager"])
-        if "memory" in snapshot:
-            agent.memory = copy.deepcopy(snapshot["memory"])
-
-    async def _request_agent_decision(self, agent: StudentAgent, context: str) -> str:
-        prompt = agent.study_block.build_prompt(context)
-        decision = await agent.llm.acompletion(prompt)
-        if not str(decision or "").strip():
-            raise RuntimeError("empty response from LLM")
-        return str(decision).strip()
-
-    async def _record_agent_memory(self, agent: StudentAgent, decision, context: str) -> None:
-        pool = agent.custom_data_pool
-        subject_deltas = {
-            name: s.daily_delta for name, s in getattr(agent.subject_manager, "subjects", {}).items()
-        } if hasattr(agent, "subject_manager") and agent.subject_manager else {}
-        from v1.blocks.decision_schema import Decision
-        if not isinstance(decision, Decision):
-            decision = Decision.from_json(
-                str(decision or ""), profile=agent.profile, pool=pool, context=context
-            )
-        display = decision.narrative or _decision_text(decision)
-        event_tags = agent._detect_event_tags(decision, context)
-        await agent.memory.add_message(
-            role="agent",
-            content=f"Day {pool['day']}: {display}",
-            day=pool["day"],
-            context=context,
-            mood=pool["mood"],
-            anxiety=pool.get("anxiety_level", 0.5),
-            score=pool["score"],
-            subject_deltas=subject_deltas,
-            event_tags=event_tags,
-        )
-
-    async def _apply_agent_decision(
-        self,
-        agent: StudentAgent,
-        context: str,
-        decision: str,
-        day: int,
-        exam_label: str | None,
-        env: Any,
-        previous_daily_score: float,
-    ) -> tuple[StudentAgent, dict[str, Any], AgentState]:
-        agent.custom_data_pool.setdefault("anxiety_level", float(agent.profile.get("personality", {}).get("anxiety", 0.5)))
-        agent.custom_data_pool.setdefault("sleep_hours", 6.5)
-        final_decision = agent.study_block.update_from_decision(decision, context)
-        await self._record_agent_memory(agent, final_decision, context)
-        return self._build_agent_day_result_from_current_state(
-            agent=agent,
-            decision=final_decision,
-            day=day,
-            exam_label=exam_label,
-            env=env,
-            previous_daily_score=previous_daily_score,
-        )
 
     def _build_agents(self, cfg: dict[str, Any], rng_seed: int | None) -> list[StudentAgent]:
         from v1.simulation.factor_graph import FactorGraph
@@ -962,10 +755,21 @@ class SimulationService:
         return {"message": "参数已保存到 v1/config/simulation.yaml", "run": run_cfg, "llm_request": llm_cfg}
 
     async def _run_timeline(self, timeline: str, start_day: int, end_day: int) -> dict[str, Any]:
+        """通过统一引擎执行一条时间线；事件 handler 负责广播/落盘/日志。"""
         if self.runtime is None:
             raise RuntimeError("runtime not initialized")
 
+        from v1.simulation.engine import SimulationEngine
+        from v1.simulation.event_bus import (
+            AGENT_RETRYING,
+            AGENT_UPDATED,
+            DAY_COMPLETED,
+            DAY_STARTED,
+            EventBus,
+            TIMELINE_COMPLETED,
+        )
         from v1.simulation.random_events import RandomEventPool
+
         cfg = _load_simulation_config(self.config_dir)
         env = HighSchoolEnvironment(
             total_days=max(365, end_day + 1),
@@ -975,472 +779,249 @@ class SimulationService:
             score_model=cfg.get("score_model", {}) or {},
             random_event_pool=RandomEventPool(),
         )
-        rng = random.Random(self.runtime.rng_seed)
-        daily: list[dict[str, Any]] = []
-        previous_daily_score: dict[str, float] = {
-            a.id: float(a.custom_data_pool.get("score", 0.0)) for a in self.agents
+
+        # 当日状态（事件 handler 之间共享）
+        self._day_timeline = timeline
+        self._day_exam_label: str | None = None
+        self._day_rows: list[dict[str, Any]] = []
+        self._day_partial_states: dict[str, AgentState] = {}
+
+        bus = EventBus()
+        bus.on(DAY_STARTED, self._on_day_started)
+        bus.on(AGENT_UPDATED, self._on_agent_updated)
+        bus.on(AGENT_RETRYING, self._on_agent_retrying)
+        bus.on(DAY_COMPLETED, self._on_day_completed)
+        bus.on(TIMELINE_COMPLETED, self._on_timeline_completed)
+
+        engine = SimulationEngine(
+            env=env,
+            event_bus=bus,
+            controller=self.controller,
+            rng_seed=self.runtime.rng_seed,
+        )
+        return await engine.run_timeline(
+            self.agents,
+            timeline=timeline,
+            start_day=start_day,
+            end_day=end_day,
+            request_interval_seconds=self.runtime.request_interval_seconds,
+            llm_max_concurrency=self.llm_max_concurrency,
+            llm_enable_batch=self.llm_enable_batch,
+            llm_batch_size=self.llm_batch_size,
+            snapshot_callback=self._maybe_save_rewind_snapshot,
+            rewind_day=self.runtime.rewind_day,
+        )
+
+    # === 引擎事件 handlers（广播/落盘/日志等副作用） ===
+
+    async def _maybe_save_rewind_snapshot(self, day: int, agents: list) -> None:
+        """A 线推进到回溯点时保存快照。"""
+        if (
+            self._day_timeline == "A"
+            and self.runtime is not None
+            and self.rewind_snapshot_path is None
+            and day == self.runtime.rewind_day
+        ):
+            self.rewind_snapshot_path = await self.snapshot_service.save(
+                self.agents,
+                tag=f"day_{self.runtime.rewind_day:03d}_rewind",
+                base_dir=self.output_dir / "snapshots",
+            )
+
+    async def _on_day_started(self, data: dict[str, Any]) -> None:
+        """广播当日初始状态（所有 agent 显示"等待决策"）。"""
+        timeline, day, exam_label = data["timeline"], data["day"], data["exam_label"]
+        self.sim_state["current_day"] = day
+        self.sim_state["timeline"] = timeline
+        self._update_llm_log_context()
+        self._push_log("info", f"Day {day} 开始", timeline=timeline, day=day)
+        self._day_exam_label = exam_label
+        self._day_rows = []
+        self._day_partial_states = {
+            agent.id: self._build_runtime_agent_state(agent, day)
+            for agent in self.agents
         }
+        update = DayUpdate(
+            day=day,
+            timeline=timeline,
+            agents=list(self._day_partial_states.values()),
+            event=exam_label,
+        ).model_dump()
+        await manager.broadcast(update)
 
-        for day in range(start_day, end_day + 1):
-            while self.pause_flag and self.step_once_budget <= 0:
-                await asyncio.sleep(0.2)
-            single_step_mode = False
-            if self.pause_flag and self.step_once_budget > 0:
-                self.step_once_budget -= 1
-                single_step_mode = True
-                self.sim_state["status"] = "running"
-
-            self.sim_state["current_day"] = day
-            self.sim_state["timeline"] = timeline
-            # Update LLM log context with current day and timeline
-            self._update_llm_log_context()
-            llm_calls_before = int(getattr(self.llm, "call_count", 0))
-            self._push_log("info", f"Day {day} 开始", timeline=timeline, day=day)
-            # 在 A 轮推进到回溯点当天时保存快照
-            if (
-                timeline == "A"
-                and self.runtime is not None
-                and self.rewind_snapshot_path is None
-                and day == self.runtime.rewind_day
-            ):
-                self.rewind_snapshot_path = await self.snapshot_service.save(
-                    self.agents,
-                    tag=f"day_{self.runtime.rewind_day:03d}_rewind",
-                    base_dir=self.output_dir / "snapshots",
-                )
-
-            exam_label = env.get_exam_label(day)
-            day_agents: list[AgentState] = []
-            day_rows: list[dict[str, Any]] = []
-            partial_state_by_id = {
-                agent.id: self._build_runtime_agent_state(agent, day)
-                for agent in self.agents
-            }
-            self.in_progress_day_update = DayUpdate(
-                day=day,
-                timeline=timeline,
-                agents=list(partial_state_by_id.values()),
-                event=exam_label,
-            ).model_dump()
-            await manager.broadcast(self.in_progress_day_update)
-
-            # 先为所有 agent 准备 context
-            agent_contexts: list[tuple[StudentAgent, str]] = []
-            for agent in self.agents:
-                env.apply_rest_effects(agent.custom_data_pool, day, profile=agent.profile)
-                recent_scores = [d["score"] for d in daily if d["agent_id"] == agent.id][-30:]
-                context = await env.get_context(
-                    agent.id, day=day, recent_scores=recent_scores,
-                    profile=agent.profile, agent_pool=agent.custom_data_pool,
-                )
-                agent_contexts.append((agent, context))
-
-            # 批量或单独执行 LLM 请求
-            if self.llm_enable_batch and len(agent_contexts) > 1 and hasattr(self.agents[0].llm, 'acompletion_batch'):
-                # 批量模式：先收集所有 prompt，然后批量执行
-                decisions: list[str] = []
-                # 分批处理
-                for i in range(0, len(agent_contexts), self.llm_batch_size):
-                    batch = agent_contexts[i:i + self.llm_batch_size]
-                    prompts = []
-                    # 为每个 agent 构建 prompt
-                    for agent, context in batch:
-                        prompt = agent.study_block.build_prompt(context)
-                        prompts.append(prompt)
-                    # 批量执行
-                    batch_decisions = await agent.llm.acompletion_batch(prompts)
-                    decisions.extend(batch_decisions)
-                # 应用决策并构建结果
-                agent_results = []
-                for idx, (agent, context) in enumerate(agent_contexts):
-                    decision = decisions[idx] if idx < len(decisions) else ""
-                    agent.study_block.update_from_decision(decision, context)
-                    exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile) if exam_label else None
-                    current_score = float(agent.custom_data_pool["score"])
-                    delta = round(current_score - previous_daily_score.get(agent.id, current_score), 2)
-                    entertainment_activity = self._entertainment_activity(_decision_text(decision))
-
-                    row = {
-                        "day": day,
-                        "agent_id": agent.id,
-                        "name": agent.name,
-                        "decision": _decision_text(decision),
-                        "daily_score": round(current_score, 2),
-                        "score": round(current_score, 2),
-                        "score_delta": delta,
-                        "mood": round(float(agent.custom_data_pool["mood"]), 4),
-                        "anxiety_level": round(float(agent.custom_data_pool.get("anxiety_level", 0.5)), 4),
-                        "sleep_hours": round(float(agent.custom_data_pool.get("sleep_hours", 6.5)), 2),
-                        "study_hours": round(float(agent.custom_data_pool.get("study_hours", 8.0)), 2),
-                        "entertainment_activity": entertainment_activity,
-                        "exam_label": exam_label,
-                        "exam_score": exam_score,
-                        "future_memory": agent.custom_data_pool.get("future_memory"),
-                        "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
+    def _row_to_state(self, agent: StudentAgent, row: dict[str, Any], day: int) -> AgentState:
+        """引擎结果行 -> 前端 AgentState（含老师互动注入）。"""
+        timeline = self.sim_state.get("timeline", "A")
+        recent_teacher = self._recent_teacher_events_for_agent(agent.id, timeline)
+        if recent_teacher:
+            agent.custom_data_pool["recent_teacher_interactions"] = recent_teacher
+            for ti in recent_teacher:
+                if ti.get("scope") == "class" or agent.id in ti.get("target_agent_ids", []):
+                    agent.custom_data_pool["pending_teacher_effect"] = {
+                        "motivation": 0.08,
+                        "confidence": 0.06,
                     }
+        pool = agent.custom_data_pool
+        return AgentState(
+            id=agent.id,
+            name=agent.name,
+            archetype=agent.profile.get("archetype", ""),
+            score=float(row.get("daily_score", 0.0)),
+            mood=float(row.get("mood", 0.5)),
+            study_hours=float(row.get("study_hours", 8.0)),
+            exam_score=row.get("exam_score"),
+            score_delta=row.get("score_delta", 0.0),
+            anxiety_level=float(row.get("anxiety_level", 0.5)),
+            sleep_hours=float(row.get("sleep_hours", 6.5)),
+            entertainment_activity=row.get("entertainment_activity"),
+            subject_scores=row.get("subject_scores"),
+            weak_subjects=row.get("weak_subjects"),
+            cheating_result=row.get("cheating_result"),
+            emotional_valence=row.get("emotional_valence"),
+            exam_difficulty=row.get("exam_difficulty") or pool.get("exam_difficulty"),
+            day=day,
+            last_decision=row.get("decision"),
+            future_memory=row.get("future_memory"),
+            motivation=float(row.get("motivation", pool.get("motivation", 0.6))),
+            confidence=float(row.get("confidence", pool.get("confidence", 0.55))),
+            stress_response=str(pool.get("stress_response", "stabilizing")),
+            teacher_trust=float(pool.get("teacher_trust", 0.5)),
+            strategy_clarity=float(row.get("strategy_clarity", pool.get("strategy_clarity", 0.5))),
+            fatigue=float(row.get("fatigue", pool.get("fatigue", 0.35))),
+            discipline_risk=float(row.get("discipline_risk", pool.get("discipline_risk", 0.3))),
+            support_need=float(pool.get("support_need", 0.4)),
+            recent_teacher_interactions=recent_teacher or None,
+        )
 
-                    # New fields from redesigned system
-                    subject_scores = None
-                    weak_subjects = None
-                    if hasattr(agent, 'subject_manager') and agent.subject_manager:
-                        subject_scores = agent.subject_manager.to_dict()
-                        weak_subjects = agent.subject_manager.get_weak_subjects()
+    async def _on_agent_updated(self, data: dict[str, Any]) -> None:
+        """单个 agent 决策完成：写 store、更新部分状态、广播进度。"""
+        timeline, day = data["timeline"], data["day"]
+        agent_id, row = data["agent_id"], data["row"]
+        agent = next((a for a in self.agents if a.id == agent_id), None)
+        if agent is None:
+            return
 
-                    cheating_result = None
-                    emotional_valence = None
-                    if 'subject_scores' in row:
-                        # Already handled in run.py
-                        subject_scores = row.get('subject_scores')
-                        weak_subjects = [k for k, v in (subject_scores or {}).items() if v.get('is_weak')]
-                        cheating_result = row.get('cheating_result')
-                        emotional_valence = row.get('emotional_valence')
-
-                    # 与非 batch 分支保持一致的字段（含软状态与老师互动）
-                    recent_teacher = self._recent_teacher_events_for_agent(agent.id, timeline)
-                    if recent_teacher:
-                        row["recent_teacher_interactions"] = recent_teacher
-                        for ti in recent_teacher:
-                            if ti.get("scope") == "class" or agent.id in ti.get("target_agent_ids", []):
-                                agent.custom_data_pool["pending_teacher_effect"] = {
-                                    "motivation": 0.08,
-                                    "confidence": 0.06,
-                                }
-
-                    state = AgentState(
-                        id=agent.id,
-                        name=agent.name,
-                        archetype=agent.profile.get("archetype", ""),
-                        score=row["daily_score"],
-                        mood=row["mood"],
-                        study_hours=float(row["study_hours"]),
-                        exam_score=row["exam_score"],
-                        score_delta=row["score_delta"],
-                        anxiety_level=row["anxiety_level"],
-                        sleep_hours=row["sleep_hours"],
-                        entertainment_activity=row["entertainment_activity"],
-                        day=day,
-                        last_decision=_decision_text(decision),
-                        future_memory=row["future_memory"],
-                        subject_scores=subject_scores,
-                        weak_subjects=weak_subjects,
-                        cheating_result=cheating_result,
-                        emotional_valence=emotional_valence,
-                        exam_difficulty=row.get("exam_difficulty") or agent.custom_data_pool.get("exam_difficulty"),
-                        motivation=float(agent.custom_data_pool.get("motivation", 0.6)),
-                        confidence=float(agent.custom_data_pool.get("confidence", 0.55)),
-                        stress_response=str(agent.custom_data_pool.get("stress_response", "stabilizing")),
-                        teacher_trust=float(agent.custom_data_pool.get("teacher_trust", 0.5)),
-                        strategy_clarity=float(agent.custom_data_pool.get("strategy_clarity", 0.5)),
-                        fatigue=float(agent.custom_data_pool.get("fatigue", 0.35)),
-                        discipline_risk=float(agent.custom_data_pool.get("discipline_risk", 0.3)),
-                        support_need=float(agent.custom_data_pool.get("support_need", 0.4)),
-                        recent_teacher_interactions=recent_teacher or None,
-                    )
-                    agent_results.append((agent, row, state))
-                    partial_state_by_id[agent.id] = state
-                    self.in_progress_day_update = DayUpdate(
-                        day=day,
-                        timeline=timeline,
-                        agents=list(partial_state_by_id.values()),
-                        event=exam_label,
-                    ).model_dump()
-                    await manager.broadcast(self.in_progress_day_update)
+        if row.get("retried"):
+            if row.get("retry_fallback"):
+                self._push_log(
+                    "warn", f"{agent.name} 的请求重试仍失败，已使用默认决策",
+                    timeline=timeline, day=day, agent_id=agent_id,
+                )
             else:
-                # 普通模式：逐个执行
-                async def _simulate_one(agent_ctx: tuple[StudentAgent, str]) -> dict[str, Any]:
-                    agent, context = agent_ctx
-                    previous_score = previous_daily_score.get(agent.id, float(agent.custom_data_pool["score"]))
-                    snapshot = self._snapshot_agent_runtime(agent)
-                    try:
-                        decision = await self._request_agent_decision(agent, context)
-                        result = await self._apply_agent_decision(
-                            agent=agent,
-                            context=context,
-                            decision=decision,
-                            day=day,
-                            exam_label=exam_label,
-                            env=env,
-                            previous_daily_score=previous_score,
-                        )
-                        return {"kind": "result", "result": result}
-                    except asyncio.CancelledError:
-                        if self.stop_requested:
-                            raise
-                        self._restore_agent_runtime(agent, snapshot)
-                        return {
-                            "kind": "retry",
-                            "agent": agent,
-                            "context": context,
-                            "snapshot": snapshot,
-                            "previous_daily_score": previous_score,
-                            "error": "请求被取消",
-                        }
-                    except Exception as exc:
-                        self._restore_agent_runtime(agent, snapshot)
-                        return {
-                            "kind": "retry",
-                            "agent": agent,
-                            "context": context,
-                            "snapshot": snapshot,
-                            "previous_daily_score": previous_score,
-                            "error": str(exc),
-                        }
-
-                semaphore = asyncio.Semaphore(max(1, int(self.llm_max_concurrency)))
-
-                async def _run_limited(ctx: tuple[StudentAgent, str]) -> tuple[StudentAgent, dict[str, Any], AgentState]:
-                    async with semaphore:
-                        return await _simulate_one(ctx)
-
-                agent_results = []
-                retry_candidates: list[dict[str, Any]] = []
-                tasks = [asyncio.create_task(_run_limited(ctx)) for ctx in agent_contexts]
-                try:
-                    for task_result in asyncio.as_completed(tasks):
-                        task_payload = await task_result
-                        if task_payload["kind"] == "result":
-                            result = task_payload["result"]
-                            agent_results.append(result)
-                            result_agent, _result_row, result_state = result
-                            partial_state_by_id[result_agent.id] = result_state
-                        else:
-                            retry_candidates.append(task_payload)
-                            retry_agent = task_payload["agent"]
-                            partial_state_by_id[retry_agent.id] = self._build_runtime_agent_state(
-                                retry_agent,
-                                day,
-                                decision="本轮结束后重试",
-                            )
-                        self.in_progress_day_update = DayUpdate(
-                            day=day,
-                            timeline=timeline,
-                            agents=list(partial_state_by_id.values()),
-                            event=exam_label,
-                            events=[exam_label] if exam_label else None,
-                            day_summary=self.compute_day_summary(
-                                [state.model_dump() for state in partial_state_by_id.values()],
-                                timeline=timeline,
-                                day=day,
-                            ),
-                        ).model_dump()
-                        await manager.broadcast(self.in_progress_day_update)
-                except BaseException:
-                    for task in tasks:
-                        if not task.done():
-                            task.cancel()
-                    raise
-
-                if retry_candidates:
-                    self._push_log(
-                        "warn",
-                        f"Day {day} 首轮结束，准备重试 {len(retry_candidates)} 个失败请求",
-                        timeline=timeline,
-                        day=day,
-                    )
-
-                for retry in retry_candidates:
-                    retry_agent = retry["agent"]
-                    retry_context = retry["context"]
-                    retry_snapshot = retry["snapshot"]
-                    retry_previous_score = retry["previous_daily_score"]
-
-                    self._restore_agent_runtime(retry_agent, retry_snapshot)
-                    try:
-                        decision = await self._request_agent_decision(retry_agent, retry_context)
-                        result = await self._apply_agent_decision(
-                            agent=retry_agent,
-                            context=retry_context,
-                            decision=decision,
-                            day=day,
-                            exam_label=exam_label,
-                            env=env,
-                            previous_daily_score=retry_previous_score,
-                        )
-                        self._push_log(
-                            "info",
-                            f"{retry_agent.name} 的失败请求在本轮结束后重试成功",
-                            timeline=timeline,
-                            day=day,
-                            agent_id=retry_agent.id,
-                        )
-                    except asyncio.CancelledError:
-                        if self.stop_requested:
-                            raise
-                        self._restore_agent_runtime(retry_agent, retry_snapshot)
-                        fallback = _fallback_decision(retry_agent, retry_context)
-                        result = await self._apply_agent_decision(
-                            agent=retry_agent,
-                            context=retry_context,
-                            decision=fallback,
-                            day=day,
-                            exam_label=exam_label,
-                            env=env,
-                            previous_daily_score=retry_previous_score,
-                        )
-                        self._push_log(
-                            "warn",
-                            f"{retry_agent.name} 的请求在延迟重试时再次被取消，已使用默认决策",
-                            timeline=timeline,
-                            day=day,
-                            agent_id=retry_agent.id,
-                        )
-                    except Exception as exc:
-                        self._restore_agent_runtime(retry_agent, retry_snapshot)
-                        fallback = _fallback_decision(retry_agent, retry_context)
-                        result = await self._apply_agent_decision(
-                            agent=retry_agent,
-                            context=retry_context,
-                            decision=fallback,
-                            day=day,
-                            exam_label=exam_label,
-                            env=env,
-                            previous_daily_score=retry_previous_score,
-                        )
-                        self._push_log(
-                            "warn",
-                            f"{retry_agent.name} 的请求在本轮结束后重试仍失败，已使用默认决策: {exc}",
-                            timeline=timeline,
-                            day=day,
-                            agent_id=retry_agent.id,
-                        )
-
-                    agent_results.append(result)
-                    result_agent, _result_row, result_state = result
-                    partial_state_by_id[result_agent.id] = result_state
-                    self.in_progress_day_update = DayUpdate(
-                        day=day,
-                        timeline=timeline,
-                        agents=list(partial_state_by_id.values()),
-                        event=exam_label,
-                        events=[exam_label] if exam_label else None,
-                        day_summary=self.compute_day_summary(
-                            [state.model_dump() for state in partial_state_by_id.values()],
-                            timeline=timeline,
-                            day=day,
-                        ),
-                    ).model_dump()
-                    await manager.broadcast(self.in_progress_day_update)
-
-            for agent, row, state in agent_results:
-                daily.append(row)
-                day_rows.append(row)
-                previous_daily_score[agent.id] = float(row["daily_score"])
-
-                self.results_store[timeline].setdefault(agent.id, []).append(
-                    {
-                        "day": day,
-                        "name": agent.name,
-                        "score": row["daily_score"],
-                        "exam_score": row["exam_score"],
-                        "mood": row["mood"],
-                        "score_delta": row["score_delta"],
-                        "anxiety_level": row["anxiety_level"],
-                        "sleep_hours": row["sleep_hours"],
-                        "study_hours": row["study_hours"],
-                        "entertainment_activity": row["entertainment_activity"],
-                        "decision": row["decision"],
-                        "future_memory": row["future_memory"],
-                        "exam_label": row["exam_label"],
-                    }
-                )
-                day_agents.append(state)
-
-                if rng.random() < env.peer_interaction_probability and len(self.agents) > 1:
-                    peer = rng.choice([a for a in self.agents if a.id != agent.id])
-                    await agent.interact_with_peer(peer)
-
-                if self.runtime.request_interval_seconds > 0:
-                    await asyncio.sleep(self.runtime.request_interval_seconds)
-
-            if exam_label:
-                self.day_events_index[timeline].append(
-                    {
-                        "day": day,
-                        "timeline": timeline,
-                        "name": exam_label,
-                        "type": "exam" if "考" in exam_label else "event",
-                    }
+                self._push_log(
+                    "info", f"{agent.name} 的失败请求重试成功",
+                    timeline=timeline, day=day, agent_id=agent_id,
                 )
 
+        self.results_store[timeline].setdefault(agent_id, []).append(
+            {
+                "day": day,
+                "name": agent.name,
+                "score": row["daily_score"],
+                "exam_score": row["exam_score"],
+                "mood": row["mood"],
+                "score_delta": row["score_delta"],
+                "anxiety_level": row["anxiety_level"],
+                "sleep_hours": row["sleep_hours"],
+                "study_hours": row["study_hours"],
+                "entertainment_activity": row["entertainment_activity"],
+                "decision": row["decision"],
+                "future_memory": row["future_memory"],
+                "exam_label": row["exam_label"],
+            }
+        )
+        self._day_rows.append(row)
+        self._day_partial_states[agent_id] = self._row_to_state(agent, row, day)
+        update = DayUpdate(
+            day=day,
+            timeline=timeline,
+            agents=list(self._day_partial_states.values()),
+            event=self._day_exam_label,
+            events=[self._day_exam_label] if self._day_exam_label else None,
+            day_summary=self.compute_day_summary(
+                [s.model_dump() for s in self._day_partial_states.values()],
+                timeline=timeline,
+                day=day,
+            ),
+        ).model_dump()
+        await manager.broadcast(update)
+
+    async def _on_agent_retrying(self, data: dict[str, Any]) -> None:
+        """agent 首轮请求失败，标记为待重试并广播。"""
+        timeline, day = data["timeline"], data["day"]
+        agent_id = data["agent_id"]
+        self._push_log(
+            "warn", f"{agent_id} 首轮请求失败，准备重试: {data.get('reason', '')}",
+            timeline=timeline, day=day, agent_id=agent_id,
+        )
+        agent = next((a for a in self.agents if a.id == agent_id), None)
+        if agent is not None:
+            self._day_partial_states[agent_id] = self._build_runtime_agent_state(
+                agent, day, decision="本轮结束后重试"
+            )
             update = DayUpdate(
                 day=day,
                 timeline=timeline,
-                agents=day_agents,
-                event=exam_label,
-                events=[exam_label] if exam_label else None,
-                day_summary=self.compute_day_summary(
-                    [agent.model_dump() for agent in day_agents],
-                    timeline=timeline,
-                    day=day,
-                ),
-            )
-            self.latest_day_update = update.model_dump()
-            self.in_progress_day_update = None
-            rich_day_payload = self._build_rich_day_replay_payload(
-                timeline=timeline,
-                day=day,
-                exam_label=exam_label,
-                day_rows=day_rows,
-                live_update=self.latest_day_update,
-            )
-            self._persist_day_replay(timeline, day, rich_day_payload)
-            await manager.broadcast(self.latest_day_update)
-            llm_calls_after = int(getattr(self.llm, "call_count", 0))
-            self._push_log(
-                "info",
-                f"Day {day} 完成",
-                timeline=timeline,
-                day=day,
-                agents=len(day_agents),
-                llm_calls_delta=max(0, llm_calls_after - llm_calls_before),
-                llm_calls_total=llm_calls_after,
-                event=exam_label,
-            )
+                agents=list(self._day_partial_states.values()),
+                event=self._day_exam_label,
+            ).model_dump()
+            await manager.broadcast(update)
 
-            env.advance()
-            await asyncio.sleep(self.controller.delay)
-            if single_step_mode and day < end_day:
-                self.pause_flag = True
-                self.sim_state["status"] = "paused"
-                self._push_log(
-                    "info",
-                    f"单步执行完成，已暂停（下一天: {day + 1}）",
-                    timeline=timeline,
-                    day=day,
-                )
-
-        final = []
-        for agent in self.agents:
-            rows = [r for r in daily if r["agent_id"] == agent.id]
-            avg_mood = sum(r["mood"] for r in rows) / len(rows)
-            exams = [r for r in rows if r.get("exam_score") is not None]
-            final_exam = exams[-1]["exam_score"] if exams else None
-            final.append(
+    async def _on_day_completed(self, data: dict[str, Any]) -> None:
+        """当日完成：事件索引、最终广播、replay 落盘、日志、单步暂停。"""
+        timeline, day = data["timeline"], data["day"]
+        exam_label = self._day_exam_label
+        if exam_label:
+            self.day_events_index[timeline].append(
                 {
-                    "agent_id": agent.id,
-                    "name": agent.name,
-                    "daily_score": round(float(agent.custom_data_pool["score"]), 2),
-                    "score": round(float(agent.custom_data_pool["score"]), 2),
-                    "final_exam_score": final_exam,
-                    "avg_mood": round(avg_mood, 4),
-                    "decision_day_rewind": next((r["decision"] for r in rows if r["day"] == self.runtime.rewind_day), ""),
-                    "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
+                    "day": day,
+                    "timeline": timeline,
+                    "name": exam_label,
+                    "type": "exam" if "考" in exam_label else "event",
                 }
             )
+        day_agents = list(self._day_partial_states.values())
+        update = DayUpdate(
+            day=day,
+            timeline=timeline,
+            agents=day_agents,
+            event=exam_label,
+            events=[exam_label] if exam_label else None,
+            day_summary=self.compute_day_summary(
+                [a.model_dump() for a in day_agents], timeline=timeline, day=day
+            ),
+        )
+        self.latest_day_update = update.model_dump()
+        self.in_progress_day_update = None
+        rich_day_payload = self._build_rich_day_replay_payload(
+            timeline=timeline,
+            day=day,
+            exam_label=exam_label,
+            day_rows=self._day_rows,
+            live_update=self.latest_day_update,
+        )
+        self._persist_day_replay(timeline, day, rich_day_payload)
+        await manager.broadcast(self.latest_day_update)
+        self._push_log(
+            "info", f"Day {day} 完成", timeline=timeline, day=day,
+            agents=len(day_agents), event=exam_label,
+        )
+        if data.get("single_step_mode") and self.runtime is not None and day < self.runtime.end_day:
+            self.sim_state["status"] = "paused"
+            self._push_log(
+                "info", f"单步执行完成，已暂停（下一天: {day + 1}）", timeline=timeline, day=day,
+            )
 
-        payload = {
-            "timeline": timeline,
-            "start_day": start_day,
-            "end_day": end_day,
-            "steps": end_day - start_day + 1,
-            "daily": daily,
-            "final": final,
-        }
+    async def _on_timeline_completed(self, data: dict[str, Any]) -> None:
+        """时间线完成：results.json 落盘。"""
+        timeline = data["timeline"]
+        payload = data["payload"]
         out = self.output_dir / f"timeline_{timeline.lower()}"
         out.mkdir(parents=True, exist_ok=True)
-        (out / "results.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        (out / "results.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         self.timeline_payloads[timeline] = payload
-        return payload
 
     def launch_timeline_a(
         self,

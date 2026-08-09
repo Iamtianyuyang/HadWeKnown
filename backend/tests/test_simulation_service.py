@@ -150,40 +150,6 @@ class TestHelpers:
         assert svc._filter_fields(rows, "") == rows
         assert svc._filter_fields(rows, "id, score") == [{"id": "a", "score": 1.0}]
 
-    def test_entertainment_activity(self, make_service):
-        svc = make_service()
-        assert svc._entertainment_activity("") == "未记录"
-        assert svc._entertainment_activity(None) == "未记录"
-        assert svc._entertainment_activity("   ") == "未记录"
-        assert svc._entertainment_activity("上课玩手机被老师发现") == "课堂玩手机"
-        assert svc._entertainment_activity("周末和朋友一起去爬山") == "旅游出行"
-        assert svc._entertainment_activity("晚上打游戏到很晚") == "游戏娱乐"
-        assert svc._entertainment_activity("刷短视频放松") == "视频娱乐"
-        assert svc._entertainment_activity("去操场跑步") == "体育运动"
-        assert svc._entertainment_activity("早点睡觉休息") == "休息恢复"
-        assert svc._entertainment_activity("认真听老师讲课") == "课堂学习"
-        assert svc._entertainment_activity("自习刷数学错题") == "自习复习"
-        assert svc._entertainment_activity("专心背单词") == "学习复盘"
-
-    def test_gather_with_limit(self, make_service):
-        svc = make_service()
-
-        async def _make(v):
-            return v
-
-        coros = [_make(i) for i in range(10)]
-        results = asyncio.run(svc._gather_with_limit(coros, 3))
-        assert results == list(range(10))
-
-    def test_gather_with_limit_one(self, make_service):
-        svc = make_service()
-
-        async def _make(v):
-            return v * 2
-
-        results = asyncio.run(svc._gather_with_limit([_make(1), _make(2)], 1))
-        assert results == [2, 4]
-
     def test_resolve_llm_concurrency(self, make_service):
         svc = make_service()
         assert svc._resolve_llm_concurrency({"llm_request": {"max_concurrency": 8}}) == 8
@@ -198,14 +164,6 @@ class TestHelpers:
         enable, size = svc._resolve_llm_batch_config({})
         assert enable is False
         assert size == 4
-
-    def test_snapshot_restore_agent_runtime(self, make_service):
-        svc = make_service()
-        agent = type("A", (), {"custom_data_pool": {"score": 1.0}, "subject_manager": {"x": 1}, "memory": {"m": 1}})()
-        svc._restore_agent_runtime(agent, {"custom_data_pool": {"score": 99.0}, "subject_manager": {"y": 2}, "memory": {"z": 3}})
-        snap = svc._snapshot_agent_runtime(agent)
-        assert snap["custom_data_pool"]["score"] == 99.0
-        assert snap["subject_manager"]["y"] == 2
 
     def test_resolve_runtime_defaults(self, make_service):
         svc = make_service()

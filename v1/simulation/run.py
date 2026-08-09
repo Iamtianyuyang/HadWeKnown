@@ -256,6 +256,10 @@ async def _run_timeline(
     random_event_pool: RandomEventPool | None = None,
     scenario_config: ScenarioConfig | None = None,
 ) -> dict[str, Any]:
+    """通过统一引擎执行一条时间线（打印/快照/落盘由事件 handler 完成）。"""
+    from v1.simulation.engine import SimulationEngine
+    from v1.simulation.event_bus import DAY_COMPLETED, DAY_STARTED, EventBus
+
     scfg = scenario_config or ScenarioConfig.build_default()
     env = SimulationEnvironment(
         total_days=max(scfg.time.total_days, end_day + 1),
@@ -266,229 +270,111 @@ async def _run_timeline(
         random_event_pool=random_event_pool,
         config=scfg,
     )
-    rng = random.Random(rng_seed)
+    bus = EventBus()
+    engine = SimulationEngine(env=env, event_bus=bus, rng_seed=rng_seed)
 
-    daily: list[dict[str, Any]] = []
-    teacher_events: list[dict[str, Any]] = []
     rewind_snapshot_path: str | None = None
-    previous_daily_score: dict[str, float] = {
-        a.id: float(a.custom_data_pool.get("score", 0.0)) for a in agents
-    }
+    rest_types: dict[int, str] = {}
 
-    for day in range(start_day, end_day + 1):
+    async def _snapshot_callback(day: int, agents_: list) -> None:
+        nonlocal rewind_snapshot_path
         if (
             snapshot_day is not None
             and snapshot_tag is not None
             and snapshot_base_dir is not None
             and day == snapshot_day
         ):
-            rewind_snapshot_path = str(await save_snapshot(agents, tag=snapshot_tag, base_dir=snapshot_base_dir))
-        exam_label = env.get_exam_label(day)
-        day_rows: list[dict[str, Any]] = []
-        peer_interactions_count = 0
-        rest_type = env.get_rest_type(day)
+            rewind_snapshot_path = str(
+                await save_snapshot(agents_, tag=snapshot_tag, base_dir=snapshot_base_dir)
+            )
 
-        # 先为所有 agent 准备 context
-        agent_contexts: list[tuple[StudentAgent, str]] = []
+    async def _on_day_started(data: dict[str, Any]) -> None:
+        rest_types[data["day"]] = data["rest_type"]
+
+    async def _on_day_completed(data: dict[str, Any]) -> None:
+        day = data["day"]
+        day_rows = data["rows"]
+        peer_interactions_count = data.get("peer_interactions_count", 0)
+
+        # 记忆落盘（CLI 特有：agent 记忆写入文件）
         for agent in agents:
-            env.apply_rest_effects(agent.custom_data_pool, day, profile=agent.profile)
-            recent_scores = [d["score"] for d in daily if d["agent_id"] == agent.id][-30:]
-            context = await env.get_context(
-                agent.id, day=day, recent_scores=recent_scores,
-                profile=agent.profile, agent_pool=agent.custom_data_pool,
-            )
-            agent_contexts.append((agent, context))
+            if hasattr(agent.memory, "_save_to_file"):
+                agent.memory._save_to_file()
 
+        if not verbose_daily_log:
+            return
 
-        # 普通模式：逐个执行（带并发限制）
-        day_results = []
-
-        async def _simulate_one(agent_ctx: tuple[StudentAgent, str]) -> tuple[StudentAgent, dict[str, Any]]:
-            agent, context = agent_ctx
-            decision = await agent.run(context)
-            exam_score = None
-            if exam_label is not None:
-                exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile)
-
-            subject_scores = None
-            if hasattr(agent, "subject_manager"):
-                subject_scores = agent.subject_manager.to_dict()
-            cheating_result = None
-            if exam_label is not None and hasattr(env, "exam_events"):
-                che = env.exam_events.check_cheating(agent.profile, agent.custom_data_pool, exam_label, "total")
-                if che.cheat_type is not None:
-                    cheating_result = {
-                        "cheat_type": che.cheat_type,
-                        "was_caught": che.was_caught,
-                        "score_bonus": round(che.score_bonus, 1),
-                    }
-            emotional_valence = 0.0
-            if hasattr(agent.memory, "emotional_index"):
-                vals = [e.emotional_valence for e in agent.memory.window[-5:]]
-                emotional_valence = round(sum(vals) / max(len(vals), 1), 3)
-            row = {
-                "day": day,
-                "agent_id": agent.id,
-                "name": agent.name,
-                "decision": decision.narrative,
-                "primary_action_type": decision.primary_action.type,
-                "primary_action_method": decision.primary_action.method,
-                "primary_action_subject": decision.primary_action.subject,
-                "future_memory_referenced": decision.future_memory_referenced,
-                "daily_score": round(float(agent.custom_data_pool["score"]), 2),
-                "score": round(float(agent.custom_data_pool["score"]), 2),
-                "score_delta": round(float(agent.custom_data_pool.get("score_delta", 0.0)), 4),
-                "mood": round(float(agent.custom_data_pool["mood"]), 4),
-                "anxiety_level": round(float(agent.custom_data_pool.get("anxiety_level", 0.5)), 4),
-                "sleep_hours": round(float(agent.custom_data_pool.get("sleep_hours", 6.5)), 2),
-                "study_hours": round(float(agent.custom_data_pool.get("study_hours", 8)), 2),
-                "fatigue": round(float(agent.custom_data_pool.get("fatigue", 0.35)), 4),
-                "motivation": round(float(agent.custom_data_pool.get("motivation", 0.6)), 4),
-                "confidence": round(float(agent.custom_data_pool.get("confidence", 0.55)), 4),
-                "discipline_risk": round(float(agent.custom_data_pool.get("discipline_risk", 0.3)), 4),
-                "strategy_clarity": round(float(agent.custom_data_pool.get("strategy_clarity", 0.5)), 4),
-                "exam_label": exam_label,
-                "exam_score": exam_score,
-                "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
-                "subject_scores": subject_scores,
-                "cheating_result": cheating_result,
-                "emotional_valence": emotional_valence,
-                "exam_difficulty": agent.custom_data_pool.get("exam_difficulty"),
-            }
-            return agent, row
-
-        day_results = await _gather_with_limit(
-            [_simulate_one(ctx) for ctx in agent_contexts],
-            llm_max_concurrency,
-        )
-
-        for agent, row in day_results:
-            daily.append(row)
-            day_rows.append(row)
-
-            # 保存记忆到文件
-            agent.memory._save_to_file()
-
-            if rng.random() < env.peer_interaction_probability and len(agents) > 1:
-                peer = rng.choice([a for a in agents if a.id != agent.id])
-                await agent.interact_with_peer(peer)
-                peer_interactions_count += 1
-            if request_interval_seconds > 0:
-                await asyncio.sleep(request_interval_seconds)
-
-        if verbose_daily_log:
-            date_str = (env.start_date + timedelta(days=day)).isoformat()
-            avg_score = round(sum(float(r["score"]) for r in day_rows) / max(len(day_rows), 1), 2)
-            avg_mood = round(sum(float(r["mood"]) for r in day_rows) / max(len(day_rows), 1), 3)
-            avg_anxiety = round(sum(float(r["anxiety_level"]) for r in day_rows) / max(len(day_rows), 1), 3)
-            avg_sleep = round(sum(float(r["sleep_hours"]) for r in day_rows) / max(len(day_rows), 1), 2)
-            avg_study_hours = round(sum(float(r["study_hours"]) for r in day_rows) / max(len(day_rows), 1), 2)
-            exam_scores = [float(r["exam_score"]) for r in day_rows if r["exam_score"] is not None]
-            avg_exam = round(sum(exam_scores) / len(exam_scores), 2) if exam_scores else None
-            score_values = [float(r["daily_score"]) for r in day_rows]
-            score_min = round(min(score_values), 2)
-            score_max = round(max(score_values), 2)
-            score_spread = round(score_max - score_min, 2)
-            top3 = sorted(day_rows, key=lambda x: float(x["daily_score"]), reverse=True)[:3]
-            bottom3 = sorted(day_rows, key=lambda x: float(x["daily_score"]))[:3]
-            print(
-                f"[{timeline_name}] Day {day:03d} {date_str} "
-                f"rest={rest_type} "
-                f"avg_daily_score={avg_score} min={score_min} max={score_max} spread={score_spread} "
-                f"avg_mood={avg_mood} avg_anxiety={avg_anxiety} avg_sleep={avg_sleep}h avg_study={avg_study_hours}h "
-                f"peer_interactions={peer_interactions_count}"
-                + (f" avg_exam_score={avg_exam}" if avg_exam is not None else "")
-                + (f" exam={exam_label}" if exam_label else "")
-            )
-            print(
-                "    top3:",
-                ", ".join(f"{r['name']}({r['daily_score']})" for r in top3),
-                "| bottom3:",
-                ", ".join(f"{r['name']}({r['daily_score']})" for r in bottom3),
-            )
-            rows_to_print = day_rows
-            if isinstance(max_students_in_console, int):
-                rows_to_print = day_rows[: max_students_in_console]
-            for r in rows_to_print:
-                exam_part = f" exam_score={r['exam_score']}" if r["exam_score"] is not None else ""
-                prev = previous_daily_score.get(r["agent_id"], float(r["daily_score"]))
-                delta = round(float(r["daily_score"]) - float(prev), 2)
-                delta_str = f"+{delta}" if delta >= 0 else f"{delta}"
-                print(
-                    "   ",
-                    f"{r['agent_id']} {r['name']}",
-                    f"daily_score={r['daily_score']}",
-                    f"delta={delta_str}",
-                    f"mood={r['mood']}",
-                    f"anxiety={r['anxiety_level']}",
-                    f"sleep={r['sleep_hours']}h",
-                    f"study={r['study_hours']}h",
-                    f"future_mem={'Y' if r['had_future_memory'] else 'N'}",
-                    exam_part,
-                )
-                previous_daily_score[r["agent_id"]] = float(r["daily_score"])
-
-        # Auto teacher event for low mood / low confidence
+        rest_type = rest_types.get(day, env.get_rest_type(day))
+        date_str = (env.start_date + timedelta(days=day)).isoformat()
+        avg_score = round(sum(float(r["score"]) for r in day_rows) / max(len(day_rows), 1), 2)
         avg_mood = round(sum(float(r["mood"]) for r in day_rows) / max(len(day_rows), 1), 3)
-        if day > 0 and avg_mood < 0.42:
-            teacher_events.append(build_teacher_interaction(
-                day=day,
-                timeline=timeline_name,
-                source="llm_teacher",
-                scope="class",
-                teacher_role="班主任",
-                target_agent_ids=[],
-                message="别急着自乱阵脚，先把今天的错题整理出来。",
-                intent="安抚",
-                tone="坚定",
-            ))
-
-        env.advance()
-
-    final = []
-    for agent in agents:
-        rows = [r for r in daily if r["agent_id"] == agent.id]
-        avg_mood = sum(r["mood"] for r in rows) / len(rows)
-        exam_rows = [r for r in rows if r.get("exam_score") is not None]
-        final_exam_score = None
-        if exam_rows:
-            # Prefer final-milestone score when present; fallback to latest exam
-            final_label = scfg.milestones.final_milestone_label
-            final_row = next((r for r in reversed(exam_rows) if r.get("exam_label") == final_label), None)
-            final_exam_score = final_row["exam_score"] if final_row is not None else exam_rows[-1]["exam_score"]
-        avg_exam_score = round(sum(float(r["exam_score"]) for r in exam_rows) / len(exam_rows), 2) if exam_rows else None
-        day_180 = next((r["decision"] for r in rows if r["day"] == 180), "")
-        last_row = rows[-1] if rows else {}
-        final.append(
-            {
-                "agent_id": agent.id,
-                "name": agent.name,
-                "daily_score": round(float(agent.custom_data_pool["score"]), 2),
-                # backward compatibility
-                "score": round(float(agent.custom_data_pool["score"]), 2),
-                "final_exam_score": final_exam_score,
-                "avg_exam_score": avg_exam_score,
-                "avg_mood": round(avg_mood, 4),
-                "decision_day_180": day_180,
-                "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
-                "subject_scores": last_row.get("subject_scores"),
-                "cheating_result": last_row.get("cheating_result"),
-            }
+        avg_anxiety = round(sum(float(r["anxiety_level"]) for r in day_rows) / max(len(day_rows), 1), 3)
+        avg_sleep = round(sum(float(r["sleep_hours"]) for r in day_rows) / max(len(day_rows), 1), 2)
+        avg_study_hours = round(sum(float(r["study_hours"]) for r in day_rows) / max(len(day_rows), 1), 2)
+        exam_scores = [float(r["exam_score"]) for r in day_rows if r["exam_score"] is not None]
+        avg_exam = round(sum(exam_scores) / len(exam_scores), 2) if exam_scores else None
+        score_values = [float(r["daily_score"]) for r in day_rows]
+        score_min = round(min(score_values), 2)
+        score_max = round(max(score_values), 2)
+        score_spread = round(score_max - score_min, 2)
+        top3 = sorted(day_rows, key=lambda x: float(x["daily_score"]), reverse=True)[:3]
+        bottom3 = sorted(day_rows, key=lambda x: float(x["daily_score"]))[:3]
+        print(
+            f"[{timeline_name}] Day {day:03d} {date_str} "
+            f"rest={rest_type} "
+            f"avg_daily_score={avg_score} min={score_min} max={score_max} spread={score_spread} "
+            f"avg_mood={avg_mood} avg_anxiety={avg_anxiety} avg_sleep={avg_sleep}h avg_study={avg_study_hours}h "
+            f"peer_interactions={peer_interactions_count}"
+            + (f" avg_exam_score={avg_exam}" if avg_exam is not None else "")
+            + (f" exam={day_rows[0]['exam_label']}" if day_rows and day_rows[0].get("exam_label") else "")
         )
+        print(
+            "    top3:",
+            ", ".join(f"{r['name']}({r['daily_score']})" for r in top3),
+            "| bottom3:",
+            ", ".join(f"{r['name']}({r['daily_score']})" for r in bottom3),
+        )
+        rows_to_print = day_rows
+        if isinstance(max_students_in_console, int):
+            rows_to_print = day_rows[: max_students_in_console]
+        for r in rows_to_print:
+            exam_part = f" exam_score={r['exam_score']}" if r["exam_score"] is not None else ""
+            delta = r.get("score_delta", 0.0)
+            delta_str = f"+{delta}" if delta >= 0 else f"{delta}"
+            print(
+                "   ",
+                f"{r['agent_id']} {r['name']}",
+                f"daily_score={r['daily_score']}",
+                f"delta={delta_str}",
+                f"mood={r['mood']}",
+                f"anxiety={r['anxiety_level']}",
+                f"sleep={r['sleep_hours']}h",
+                f"study={r['study_hours']}h",
+                f"future_mem={'Y' if r['had_future_memory'] else 'N'}",
+                exam_part,
+            )
 
-    payload = {
-        "timeline": timeline_name,
-        "start_day": start_day,
-        "end_day": end_day,
-        "steps": end_day - start_day + 1,
-        "daily": daily,
-        "final": final,
-        "teacher_events": teacher_events,
-    }
+    bus.on(DAY_STARTED, _on_day_started)
+    bus.on(DAY_COMPLETED, _on_day_completed)
+
+    payload = await engine.run_timeline(
+        agents,
+        timeline=timeline_name,
+        start_day=start_day,
+        end_day=end_day,
+        request_interval_seconds=request_interval_seconds,
+        llm_max_concurrency=llm_max_concurrency,
+        llm_enable_batch=llm_enable_batch,
+        llm_batch_size=llm_batch_size,
+        snapshot_callback=_snapshot_callback,
+        rewind_day=snapshot_day if snapshot_day is not None else 180,
+    )
     if rewind_snapshot_path is not None:
         payload["rewind_snapshot"] = rewind_snapshot_path
     output_dir.mkdir(parents=True, exist_ok=True)
-    (output_dir / "results.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    (output_dir / "results.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     return payload
 
 

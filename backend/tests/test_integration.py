@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from backend.core.event_bus import EventBus
+from v1.simulation.event_bus import EventBus
 
 
 class TestEventBus:
