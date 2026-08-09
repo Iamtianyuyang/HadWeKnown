@@ -5,9 +5,11 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import Any
 
+from v1.blocks.decision_schema import Decision
 from v1.blocks.study_block import StudyBlock, StudyBlockParams
 from v1.blocks.subject_manager import SubjectManager
 from v1.memory.episodic_memory import EpisodicMemory
+from v1.scenarios.config import ScenarioConfig
 from v1.simulation.relationship import RelationshipManager
 
 
@@ -44,6 +46,7 @@ class StudentAgent:
         score_model: dict[str, Any] | None = None,
         factor_graph: Any | None = None,
         memory_dir: Path | None = None,
+        config: ScenarioConfig | None = None,
     ) -> None:
         self.id = agent_id
         self.name = name
@@ -52,20 +55,25 @@ class StudentAgent:
         self.initial_data_pool = dict(data_pool)
         self.custom_data_pool.setdefault("study_hours_base", float(data_pool.get("study_hours", 8)))
         self.memory = EpisodicMemory(window_size=30)
+        self._config = config or ScenarioConfig.build_default()
 
-        # 设置记忆文件路径
         if memory_dir:
             memory_file = memory_dir / f"{agent_id}_memory.md"
             self.memory.set_memory_file(memory_file)
         subjects_data = self.custom_data_pool.get("subjects")
-        if isinstance(subjects_data, dict) and all(
-            isinstance(v, (int, float)) for v in subjects_data.values()
+        if (
+            isinstance(subjects_data, dict)
+            and subjects_data
+            and all(isinstance(v, (int, float)) for v in subjects_data.values())
         ):
-            self.subject_manager = SubjectManager(initial_scores=subjects_data, score_model=score_model)
+            self.subject_manager = SubjectManager(
+                initial_scores=subjects_data, score_model=score_model, config=self._config
+            )
         else:
             self.subject_manager = SubjectManager(
                 total_score=self.custom_data_pool.get("score", 500),
                 score_model=score_model,
+                config=self._config,
             )
         self.custom_data_pool["score"] = self.subject_manager.total_score()
         self.custom_data_pool["subjects"] = self.subject_manager.to_dict()
@@ -92,13 +100,14 @@ class StudentAgent:
             rng_seed=rng_seed,
             score_model=score_model,
             factor_graph=factor_graph,
+            config=self._config,
         )
 
         # 关系管理器（稍后初始化）
         self.relationship_manager: RelationshipManager | None = None
 
-    async def run(self, context: str) -> str:
-        # 应用关系效果到状态
+    async def run(self, context: str) -> Decision:
+        """执行一日决策，返回结构化 Decision 对象。"""
         if self.relationship_manager:
             rel_effects = self.relationship_manager.get_relationship_effects()
             pool = self.custom_data_pool
@@ -116,7 +125,7 @@ class StudentAgent:
         event_tags = self._detect_event_tags(decision, context)
         await self.memory.add_message(
             role="agent",
-            content=f"Day {pool['day']}: {decision}",
+            content=f"Day {pool['day']}: {decision.narrative}",
             day=pool["day"],
             context=context,
             mood=pool["mood"],
@@ -128,9 +137,9 @@ class StudentAgent:
         return decision
 
     @staticmethod
-    def _detect_event_tags(decision: str, context: str) -> list[str]:
-        tags = []
-        text = decision + context
+    def _detect_event_tags(decision: Decision, context: str) -> list[str]:
+        tags: list[str] = []
+        text = decision.narrative + " " + decision.reflection + " " + context
         tag_map = {
             "崩溃": "breakdown",
             "突破": "breakthrough",
@@ -144,71 +153,46 @@ class StudentAgent:
         for keyword, tag in tag_map.items():
             if keyword in text:
                 tags.append(tag)
+        primary = decision.primary_action
+        if primary.type == "negative" and primary.method == "breakdown" and "breakdown" not in tags:
+            tags.append("breakdown")
+        if primary.type == "negative" and primary.method == "cheat" and "cheating_caught" not in tags:
+            tags.append("cheating_caught")
+        if (
+            primary.type == "study"
+            and primary.method == "targeted_practice"
+            and primary.intensity >= 0.85
+            and "super_performance" not in tags
+        ):
+            tags.append("super_performance")
         return tags
 
     async def interact_with_peer(self, peer: "StudentAgent") -> str:
         my_score = self.custom_data_pool['score']
         peer_score = peer.custom_data_pool['score']
         score_diff = my_score - peer_score
-        my_mood = float(self.custom_data_pool.get("mood", 0.5))
-        peer_anxiety = float(peer.custom_data_pool.get("anxiety_level", 0.5))
 
-        # Different interaction types based on score difference and personality
         social = float(self.profile.get("personality", {}).get("social", 0.5))
 
-        # 中国高中特色互动对话库
         if score_diff > 50:
-            # I'm doing much better - could be competitive or helpful
-            if social > 0.6:
-                activities = [
-                    f"嘿，你最近怎么样？我{my_score:.0f}分，感觉还行。要不要一起复习数学？",
-                    f"你作业写完了吗？我{my_score:.0f}分，要不要对一下答案？",
-                    f"今天老师讲的那个题你会吗？我{my_score:.0f}分，咱们讨论一下？",
-                ]
-                msg = self._rng.choice(activities)
-            else:
-                activities = [
-                    f"还行吧，{my_score:.0f}分。你呢？",
-                    f"别提了，作业太多了，写到半夜。你写完了吗？",
-                    f"今天食堂的菜真难吃，你买了啥？",
-                ]
-                msg = self._rng.choice(activities)
+            bucket = "much_better_social" if social > 0.6 else "much_better_quiet"
         elif score_diff < -50:
-            # Peer is doing much better - might feel pressured or ask for help
-            if social > 0.6:
-                activities = [
-                    f"你最近太厉害了{peer_score:.0f}分！能不能教教我那个物理题？",
-                    f"你笔记能借我抄一下吗？我{my_score:.0f}分，最近状态好差。",
-                    f"你平时怎么复习的啊？{peer_score:.0f}分太强了，求分享经验！",
-                ]
-                msg = self._rng.choice(activities)
-            else:
-                activities = [
-                    f"呃...你{peer_score:.0f}分真好，我只有{my_score:.0f}...",
-                    f"今天又被老师骂了，你有没有被叫家长啊？",
-                    f"听说你上次考试全班前十，怎么做到的啊？",
-                ]
-                msg = self._rng.choice(activities)
+            bucket = "much_worse_social" if social > 0.6 else "much_worse_quiet"
         else:
-            # Similar levels - normal peer interaction
-            activities = [
-                f"嘿，要不要一起去小卖部？我{self._mood_desc()}。",
-                f"你{peer_score:.0f}分，我{my_score:.0f}分，咱们差不多啊！",
-                f"今天作业太多了，你觉得最后一题怎么做？",
-                f"听说下周月考，你复习得怎么样了？",
-                f"体育课又被占了，好烦啊，你呢？",
-                f"晚上一起刷题吗？我请你喝奶茶！",
-                f"你有没有觉得最近压力好大？我感觉要崩溃了。",
-                f"班主任今天找你谈话了吗？我昨天被训了半小时。",
-                f"你想考哪个大学啊？我最近一直在想这个问题。",
-                f"食堂新出的那个盖饭你吃过吗？听说特别难吃。",
-            ]
-            msg = self._rng.choice(activities)
+            bucket = "similar"
+
+        pool = self._config.narrative.peer_dialogue_pool.get(bucket, [])
+        if not pool:
+            return f"嘿，你{peer_score:.0f}分，我{my_score:.0f}分。"
+        template = self._rng.choice(pool)
+        try:
+            msg = template.format(my_score=my_score, peer_score=peer_score)
+        except (KeyError, IndexError):
+            msg = template
 
         await self.memory.add_message(role="agent", content=f"to {peer.id}: {msg}")
         await peer.memory.add_message(role="peer", content=f"from {self.id}: {msg}")
 
-        # Peer interaction has small effects on mood/anxiety
         if "教教我" in msg or "怎么做" in msg or "分享经验" in msg:
             self.custom_data_pool["anxiety_level"] = max(0.05, float(self.custom_data_pool.get("anxiety_level", 0.5)) - 0.02)
             self.custom_data_pool["mood"] = min(0.95, float(self.custom_data_pool.get("mood", 0.5)) + 0.02)

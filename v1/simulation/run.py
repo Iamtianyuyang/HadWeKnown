@@ -19,7 +19,8 @@ from v1.analysis.report import write_final_report
 from v1.analysis.visualize import render_figures
 from v1.memory.inject import generate_regret, inject_future_memory
 from v1.memory.snapshot import load_snapshot, save_snapshot
-from v1.simulation.environment import HighSchoolEnvironment
+from v1.scenarios.config import ScenarioConfig, load_scenario
+from v1.simulation.environment import SimulationEnvironment
 from v1.simulation.factor_graph import FactorGraph
 from v1.simulation.llm import MockLLM, OpenAICompatConfig, OpenAICompatibleLLM, RuleBasedLLM
 from v1.simulation.random_events import RandomEventPool
@@ -81,20 +82,22 @@ def _load_simulation_config(config_dir: Path) -> dict[str, Any]:
     return _expand(raw)
 
 
-def _build_llm(cfg: dict[str, Any]):
+def _build_llm(cfg: dict[str, Any], scenario_config: ScenarioConfig | None = None):
+    from v1.scenarios.config import ScenarioConfig as _SC
+    scfg = scenario_config or _SC.build_default()
     llm_cfg = cfg.get("llm_request", {}) or {}
     request_type = str(llm_cfg.get("request_type", "rule_based")).lower()
-    
+
     # 测试模式：使用 MockLLM，不需要真实 API
     if request_type == "mock":
         mode = str(llm_cfg.get("mock_mode", "deterministic")).lower()
-        return MockLLM(mode=mode)
-    
+        return MockLLM(mode=mode, config=scfg)
+
     if request_type == "openai":
         disable_under_pytest = _to_bool(llm_cfg.get("disable_api_under_pytest"), True)
         allow_under_pytest = _to_bool(llm_cfg.get("allow_openai_under_pytest"), False)
         if os.getenv("PYTEST_CURRENT_TEST") and disable_under_pytest and not allow_under_pytest:
-            return RuleBasedLLM()
+            return RuleBasedLLM(config=scfg)
         required = ["api_key", "base_url", "model"]
         missing = [k for k in required if not llm_cfg.get(k)]
         if missing:
@@ -116,7 +119,6 @@ def _build_llm(cfg: dict[str, Any]):
                 enable_batch_requests=_to_bool(llm_cfg.get("enable_batch_requests"), False),
                 batch_size=int(llm_cfg.get("batch_size", 4)),
                 batch_format=str(llm_cfg.get("batch_format", "separator")),
-                # 防阻塞配置
                 circuit_failure_threshold=int(llm_cfg.get("circuit_failure_threshold", 5)),
                 circuit_recovery_timeout=float(llm_cfg.get("circuit_recovery_timeout", 30.0)),
                 rate_limit_max_tokens=int(llm_cfg.get("rate_limit_max_tokens", 20)),
@@ -124,9 +126,10 @@ def _build_llm(cfg: dict[str, Any]):
                 request_timeout_soft=float(llm_cfg.get("request_timeout_soft", 10.0)),
                 enable_concurrency_limit=_to_bool(llm_cfg.get("enable_concurrency_limit", True)),
                 max_concurrent_requests=int(llm_cfg.get("max_concurrent_requests", 8)),
+                enable_structured_output=_to_bool(llm_cfg.get("enable_structured_output"), True),
             )
         )
-    return RuleBasedLLM()
+    return RuleBasedLLM(config=scfg)
 
 
 def _resolve_run_params(
@@ -193,6 +196,7 @@ def _build_agents(
     score_model: dict[str, Any] | None = None,
     factor_graph: FactorGraph | None = None,
     memory_dir: Path | None = None,
+    scenario_config: ScenarioConfig | None = None,
 ) -> list[StudentAgent]:
     cfgs = _load_agent_configs(config_dir)
     agents: list[StudentAgent] = []
@@ -208,6 +212,7 @@ def _build_agents(
                 score_model=score_model,
                 factor_graph=factor_graph,
                 memory_dir=memory_dir,
+                config=scenario_config,
             )
         )
     return agents
@@ -249,14 +254,17 @@ async def _run_timeline(
     llm_enable_batch: bool = False,
     llm_batch_size: int = 4,
     random_event_pool: RandomEventPool | None = None,
+    scenario_config: ScenarioConfig | None = None,
 ) -> dict[str, Any]:
-    env = HighSchoolEnvironment(
-        total_days=max(365, end_day + 1),
+    scfg = scenario_config or ScenarioConfig.build_default()
+    env = SimulationEnvironment(
+        total_days=max(scfg.time.total_days, end_day + 1),
         start_date=start_date,
         rng_seed=rng_seed,
         environment_tuning=environment_tuning,
         score_model=score_model,
         random_event_pool=random_event_pool,
+        config=scfg,
     )
     rng = random.Random(rng_seed)
 
@@ -291,128 +299,68 @@ async def _run_timeline(
             )
             agent_contexts.append((agent, context))
 
-        # 批量模式：每10个学生一组发送请求
-        BATCH_SIZE = 10
+
+        # 普通模式：逐个执行（带并发限制）
         day_results = []
 
-        # 分批处理
-        for batch_start in range(0, len(agent_contexts), BATCH_SIZE):
-            batch = agent_contexts[batch_start:batch_start + BATCH_SIZE]
+        async def _simulate_one(agent_ctx: tuple[StudentAgent, str]) -> tuple[StudentAgent, dict[str, Any]]:
+            agent, context = agent_ctx
+            decision = await agent.run(context)
+            exam_score = None
+            if exam_label is not None:
+                exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile)
 
-            # 构建批量 prompt
-            batch_prompts = []
-            for agent, context in batch:
-                prompt = agent.study_block.build_prompt(context)
-                batch_prompts.append(prompt)
+            subject_scores = None
+            if hasattr(agent, "subject_manager"):
+                subject_scores = agent.subject_manager.to_dict()
+            cheating_result = None
+            if exam_label is not None and hasattr(env, "exam_events"):
+                che = env.exam_events.check_cheating(agent.profile, agent.custom_data_pool, exam_label, "total")
+                if che.cheat_type is not None:
+                    cheating_result = {
+                        "cheat_type": che.cheat_type,
+                        "was_caught": che.was_caught,
+                        "score_bonus": round(che.score_bonus, 1),
+                    }
+            emotional_valence = 0.0
+            if hasattr(agent.memory, "emotional_index"):
+                vals = [e.emotional_valence for e in agent.memory.window[-5:]]
+                emotional_valence = round(sum(vals) / max(len(vals), 1), 3)
+            row = {
+                "day": day,
+                "agent_id": agent.id,
+                "name": agent.name,
+                "decision": decision.narrative,
+                "primary_action_type": decision.primary_action.type,
+                "primary_action_method": decision.primary_action.method,
+                "primary_action_subject": decision.primary_action.subject,
+                "future_memory_referenced": decision.future_memory_referenced,
+                "daily_score": round(float(agent.custom_data_pool["score"]), 2),
+                "score": round(float(agent.custom_data_pool["score"]), 2),
+                "score_delta": round(float(agent.custom_data_pool.get("score_delta", 0.0)), 4),
+                "mood": round(float(agent.custom_data_pool["mood"]), 4),
+                "anxiety_level": round(float(agent.custom_data_pool.get("anxiety_level", 0.5)), 4),
+                "sleep_hours": round(float(agent.custom_data_pool.get("sleep_hours", 6.5)), 2),
+                "study_hours": round(float(agent.custom_data_pool.get("study_hours", 8)), 2),
+                "fatigue": round(float(agent.custom_data_pool.get("fatigue", 0.35)), 4),
+                "motivation": round(float(agent.custom_data_pool.get("motivation", 0.6)), 4),
+                "confidence": round(float(agent.custom_data_pool.get("confidence", 0.55)), 4),
+                "discipline_risk": round(float(agent.custom_data_pool.get("discipline_risk", 0.3)), 4),
+                "strategy_clarity": round(float(agent.custom_data_pool.get("strategy_clarity", 0.5)), 4),
+                "exam_label": exam_label,
+                "exam_score": exam_score,
+                "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
+                "subject_scores": subject_scores,
+                "cheating_result": cheating_result,
+                "emotional_valence": emotional_valence,
+                "exam_difficulty": agent.custom_data_pool.get("exam_difficulty"),
+            }
+            return agent, row
 
-            # 逐个执行 LLM 请求（带间隔）
-            batch_decisions = []
-            for prompt in batch_prompts:
-                try:
-                    decision = await agent.llm.acompletion(prompt)
-                except Exception:
-                    decision = agent.study_block._fallback_decision(
-                        agent.profile, agent.custom_data_pool, context
-                    )
-                batch_decisions.append(decision)
-                # 请求间隔，避免触发限流
-                if request_interval_seconds > 0:
-                    await asyncio.sleep(request_interval_seconds)
-
-            # 应用决策
-            for idx, (agent, context) in enumerate(batch):
-                decision = batch_decisions[idx] if idx < len(batch_decisions) else ""
-                agent.study_block.update_from_decision(decision, context)
-                exam_score = None
-                if exam_label is not None:
-                    exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile)
-                # Build new fields from new modules
-                subject_scores = None
-                if hasattr(agent, "subject_manager"):
-                    subject_scores = agent.subject_manager.to_dict()
-                cheating_result = None
-                if exam_label is not None and hasattr(env, "exam_events"):
-                    che = env.exam_events.check_cheating(agent.profile, agent.custom_data_pool, exam_label, "total")
-                    if che.cheat_type is not None:
-                        cheating_result = {
-                            "cheat_type": che.cheat_type,
-                            "was_caught": che.was_caught,
-                            "score_bonus": round(che.score_bonus, 1),
-                        }
-                emotional_valence = 0.0
-                if hasattr(agent.memory, "emotional_index"):
-                    vals = [e.emotional_valence for e in agent.memory.window[-5:]]
-                    emotional_valence = round(sum(vals) / max(len(vals), 1), 3)
-                row = {
-                    "day": day,
-                    "agent_id": agent.id,
-                    "name": agent.name,
-                    "decision": decision,
-                    "daily_score": round(float(agent.custom_data_pool["score"]), 2),
-                    "score": round(float(agent.custom_data_pool["score"]), 2),
-                    "mood": round(float(agent.custom_data_pool["mood"]), 4),
-                    "anxiety_level": round(float(agent.custom_data_pool.get("anxiety_level", 0.5)), 4),
-                    "sleep_hours": round(float(agent.custom_data_pool.get("sleep_hours", 6.5)), 2),
-                    "study_hours": round(float(agent.custom_data_pool.get("study_hours", 8)), 2),
-                    "exam_label": exam_label,
-                    "exam_score": exam_score,
-                    "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
-                    "subject_scores": subject_scores,
-                    "cheating_result": cheating_result,
-                    "emotional_valence": emotional_valence,
-                    "exam_difficulty": agent.custom_data_pool.get("exam_difficulty"),
-                }
-                day_results.append((agent, row))
-        else:
-            # 普通模式：逐个执行
-            async def _simulate_one(agent_ctx: tuple[StudentAgent, str]) -> tuple[StudentAgent, dict[str, Any]]:
-                agent, context = agent_ctx
-                decision = await agent.run(context)
-                exam_score = None
-                if exam_label is not None:
-                    exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile)
-
-                subject_scores = None
-                if hasattr(agent, "subject_manager"):
-                    subject_scores = agent.subject_manager.to_dict()
-                cheating_result = None
-                if exam_label is not None and hasattr(env, "exam_events"):
-                    che = env.exam_events.check_cheating(agent.profile, agent.custom_data_pool, exam_label, "total")
-                    if che.cheat_type is not None:
-                        cheating_result = {
-                            "cheat_type": che.cheat_type,
-                            "was_caught": che.was_caught,
-                            "score_bonus": round(che.score_bonus, 1),
-                        }
-                emotional_valence = 0.0
-                if hasattr(agent.memory, "emotional_index"):
-                    vals = [e.emotional_valence for e in agent.memory.window[-5:]]
-                    emotional_valence = round(sum(vals) / max(len(vals), 1), 3)
-                row = {
-                    "day": day,
-                    "agent_id": agent.id,
-                    "name": agent.name,
-                    "decision": decision,
-                    "daily_score": round(float(agent.custom_data_pool["score"]), 2),
-                    "score": round(float(agent.custom_data_pool["score"]), 2),
-                    "mood": round(float(agent.custom_data_pool["mood"]), 4),
-                    "anxiety_level": round(float(agent.custom_data_pool.get("anxiety_level", 0.5)), 4),
-                    "sleep_hours": round(float(agent.custom_data_pool.get("sleep_hours", 6.5)), 2),
-                    "study_hours": round(float(agent.custom_data_pool.get("study_hours", 8)), 2),
-                    "exam_label": exam_label,
-                    "exam_score": exam_score,
-                    "had_future_memory": bool(agent.custom_data_pool.get("future_memory")),
-                    "subject_scores": subject_scores,
-                    "cheating_result": cheating_result,
-                    "emotional_valence": emotional_valence,
-                    "exam_difficulty": agent.custom_data_pool.get("exam_difficulty"),
-                }
-                return agent, row
-
-            day_results = await _gather_with_limit(
-                [_simulate_one(ctx) for ctx in agent_contexts],
-                llm_max_concurrency,
-            )
+        day_results = await _gather_with_limit(
+            [_simulate_one(ctx) for ctx in agent_contexts],
+            llm_max_concurrency,
+        )
 
         for agent, row in day_results:
             daily.append(row)
@@ -504,9 +452,10 @@ async def _run_timeline(
         exam_rows = [r for r in rows if r.get("exam_score") is not None]
         final_exam_score = None
         if exam_rows:
-            # Prefer gaokao score when present; fallback to latest exam
-            gaokao_row = next((r for r in reversed(exam_rows) if r.get("exam_label") == "高考"), None)
-            final_exam_score = gaokao_row["exam_score"] if gaokao_row is not None else exam_rows[-1]["exam_score"]
+            # Prefer final-milestone score when present; fallback to latest exam
+            final_label = scfg.milestones.final_milestone_label
+            final_row = next((r for r in reversed(exam_rows) if r.get("exam_label") == final_label), None)
+            final_exam_score = final_row["exam_score"] if final_row is not None else exam_rows[-1]["exam_score"]
         avg_exam_score = round(sum(float(r["exam_score"]) for r in exam_rows) / len(exam_rows), 2) if exam_rows else None
         day_180 = next((r["decision"] for r in rows if r["day"] == 180), "")
         last_row = rows[-1] if rows else {}
@@ -553,8 +502,12 @@ async def run_two_timelines(
     rewind_day: int | None = None,
     request_interval_seconds: float | None = None,
     rng_seed: int | None = None,
+    scenario: str | None = None,
+    scenario_config: ScenarioConfig | None = None,
 ) -> dict[str, Any]:
     cfg = _load_simulation_config(config_dir)
+    if scenario_config is None:
+        scenario_config = load_scenario(scenario) if scenario else ScenarioConfig.build_default()
     run_params = _resolve_run_params(
         cfg,
         steps=steps,
@@ -579,7 +532,8 @@ async def run_two_timelines(
 
     environment_tuning = cfg.get("environment_tuning", {}) or {}
     score_model = cfg.get("score_model", {}) or {}
-    llm = _build_llm(cfg)
+    scfg = scenario_config or ScenarioConfig.build_default()
+    llm = _build_llm(cfg, scenario_config=scfg)
     llm_cfg = cfg.get("llm_request", {}) or {}
     try:
         llm_max_concurrency = max(1, int(llm_cfg.get("max_concurrency", 1)))
@@ -612,7 +566,10 @@ async def run_two_timelines(
     memory_dir = output_dir / "memory"
     memory_dir.mkdir(parents=True, exist_ok=True)
 
-    agents = _build_agents(config_dir, llm=llm, rng_seed=resolved_seed, score_model=score_model, factor_graph=factor_graph, memory_dir=memory_dir)
+    agents = _build_agents(
+        config_dir, llm=llm, rng_seed=resolved_seed, score_model=score_model,
+        factor_graph=factor_graph, memory_dir=memory_dir, scenario_config=scfg,
+    )
     _print_students_info(agents)
 
     snapshot_path = await save_snapshot(agents, tag="day_000_origin", base_dir=output_dir / "snapshots")
@@ -639,11 +596,12 @@ async def run_two_timelines(
             llm_enable_batch=llm_enable_batch,
             llm_batch_size=llm_batch_size,
             random_event_pool=random_event_pool,
+            scenario_config=scfg,
         )
 
     regrets: dict[str, dict[str, Any]] = {}
     for agent in agents:
-        regrets[agent.id] = await generate_regret(agent)
+        regrets[agent.id] = await generate_regret(agent, config=scfg)
 
     (output_dir / "regrets.json").write_text(json.dumps(regrets, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -666,6 +624,7 @@ async def run_two_timelines(
             reset_dynamic_state=False,
             rewind_day=resolved_rewind_day,
             rewind_date=rewind_date,
+            config=scfg,
         )
 
     timeline_b = None
@@ -687,6 +646,7 @@ async def run_two_timelines(
             llm_enable_batch=llm_enable_batch,
             llm_batch_size=llm_batch_size,
             random_event_pool=random_event_pool,
+            scenario_config=scfg,
         )
 
     comparison = None
@@ -740,6 +700,10 @@ def main() -> None:
     parser.add_argument("--rewind-day", type=int, default=None)
     parser.add_argument("--request-interval-seconds", type=float, default=None)
     parser.add_argument("--rng-seed", type=int, default=None)
+    parser.add_argument(
+        "--scenario", default=None,
+        help="Scenario id (e.g., gaokao, startup). Loads from v1/scenarios/generated/<id>.json if not builtin.",
+    )
     args = parser.parse_args()
 
     asyncio.run(
@@ -753,6 +717,7 @@ def main() -> None:
             rewind_day=args.rewind_day,
             request_interval_seconds=args.request_interval_seconds,
             rng_seed=args.rng_seed,
+            scenario=args.scenario,
         )
     )
 

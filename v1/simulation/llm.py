@@ -8,6 +8,7 @@ import random
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 
 # Global log callback - can be set to forward logs to webui
@@ -233,12 +234,18 @@ class BaseLLM:
 
 
 class RuleBasedLLM(BaseLLM):
-    """无外部依赖的本地占位 LLM。"""
+    """无外部依赖的本地占位 LLM，输出结构化 Decision JSON。"""
 
     provider = "rule_based"
 
-    def __init__(self) -> None:
+    def __init__(self, config: Any = None) -> None:
         super().__init__()
+        from v1.scenarios.config import ScenarioConfig
+        self._config: ScenarioConfig = config or ScenarioConfig.build_default()
+
+    @property
+    def _exam_keywords(self) -> tuple[str, ...]:
+        return tuple(self._config.narrative.exam_context_keywords) or ("月考", "期中", "一模", "二模", "高考")
 
     @staticmethod
     def _pick(prompt: str, options: list[str]) -> str:
@@ -247,168 +254,247 @@ class RuleBasedLLM(BaseLLM):
         idx = int(hashlib.md5(prompt.encode("utf-8")).hexdigest(), 16) % len(options)
         return options[idx]
 
+    @staticmethod
+    def _extract_name(prompt: str) -> str:
+        if "你是" in prompt:
+            try:
+                return prompt.split("你是", 1)[1].split("，", 1)[0]
+            except Exception:
+                pass
+        return "我"
+
+    @staticmethod
+    def _detect_scene(prompt: str, exam_keywords: tuple[str, ...] = ()) -> dict[str, Any]:
+        has_future = "[来自未来的记忆]" in prompt or "来自未来的记忆" in prompt
+        exam_ctx = any(k in prompt for k in exam_keywords) if exam_keywords else False
+        anxiety_match = re.search(r"^anxiety=([0-9.]+)", prompt, re.MULTILINE)
+        anxiety = float(anxiety_match.group(1)) if anxiety_match else 0.5
+        social_match = re.search(r"^social=([0-9.]+)", prompt, re.MULTILINE)
+        social = float(social_match.group(1)) if social_match else 0.5
+        discipline_match = re.search(r"^discipline=([0-9.]+)", prompt, re.MULTILINE)
+        discipline = float(discipline_match.group(1)) if discipline_match else 0.5
+        return {
+            "has_future": has_future,
+            "exam_ctx": exam_ctx,
+            "high_anxiety": anxiety > 0.65,
+            "high_social": social > 0.65,
+            "low_discipline": discipline < 0.4,
+        }
+
+    def _build_decision_json(self, prompt: str) -> str:
+        scene = self._detect_scene(prompt, exam_keywords=self._exam_keywords)
+        name = self._extract_name(prompt)
+        profile = {"name": name}
+        pool: dict[str, Any] = {"future_memory": "future" if scene["has_future"] else ""}
+
+        if scene["has_future"]:
+            options = [
+                ("今晚重做昨天最错的数学题组，避免重蹈覆辙。", "math", "review_errors", 0.7, True),
+                ("今晚把英语错题按语法分类，只做两类薄弱点。", "english", "review_errors", 0.7, True),
+                ("稳住情绪，按番茄钟完成物理专题。", "physics", "targeted_practice", 0.7, True),
+            ]
+        elif scene["exam_ctx"] and scene["high_anxiety"]:
+            options = [
+                ("考前先做呼吸练习，再做一套中等题找手感。", "math", "drill_practice", 0.6, False),
+                ("把焦虑写成清单，只解最关键3题。", "math", "targeted_practice", 0.6, False),
+            ]
+        elif scene["exam_ctx"]:
+            options = [
+                ("做一套限时训练，再按失分点回补知识。", "math", "drill_practice", 0.75, False),
+                ("整理错题，针对性补弱。", "math", "review_errors", 0.75, False),
+            ]
+        elif scene["high_social"]:
+            options = [
+                ("和同桌互讲化学大题，再独立完成同类题。", "chemistry", "ask_peer", 0.7, False),
+                ("答疑30分钟后，锁定自己语文阅读错因。", "chinese", "ask_peer", 0.7, False),
+            ]
+        elif scene["low_discipline"]:
+            options = [
+                ("关掉手机45分钟，只做数学填空12题。", "math", "targeted_practice", 0.8, False),
+                ("拆成三段任务，每段只做一科。", "english", "targeted_practice", 0.7, False),
+            ]
+        else:
+            options = [
+                ("完成今天最弱科目的错题复盘，再做同类迁移题。", "math", "review_errors", 0.7, False),
+                ("做一套限时训练，按失分点回补知识。", "math", "drill_practice", 0.7, False),
+                ("把学习计划压缩为三件事，逐项执行。", None, "summarize", 0.65, False),
+            ]
+
+        narrative_suffix, subject, method, intensity, future_ref = self._pick(prompt, options)
+        narrative = f"我是{name}，{narrative_suffix}"
+        decision = {
+            "narrative": narrative,
+            "primary_action": {
+                "type": "study",
+                "subject": subject,
+                "method": method,
+                "duration_hours": 1.5,
+                "intensity": intensity,
+                "target_peer_id": None,
+            },
+            "secondary_action": None,
+            "emotion_report": {
+                "mood_shift": 0.01 if not scene["exam_ctx"] else 0.0,
+                "anxiety_shift": -0.02 if scene["has_future"] else 0.0,
+                "fatigue_shift": 0.03,
+            },
+            "reflection": "未来记忆提醒过这部分会出错" if future_ref else "今天有进展",
+            "future_memory_referenced": future_ref,
+        }
+        return json.dumps(decision, ensure_ascii=False)
+
     async def acompletion(self, prompt: str) -> str:
         self.call_count += 1
-        p = prompt
-        name = "我"
-        if "你是" in p:
-            try:
-                name = p.split("你是", 1)[1].split("，", 1)[0]
-            except Exception:
-                name = "我"
-
-        exam_ctx = any(k in p for k in ["月考", "期中", "一模", "二模", "高考"])
-        has_future = "来自未来的记忆" in p
-        high_anxiety = "anxiety=0.7" in p or "anxiety=0.8" in p or "anxiety=0.9" in p
-        high_social = "social=0.7" in p or "social=0.8" in p or "social=0.9" in p
-        low_discipline = "discipline=0.2" in p or "discipline=0.3" in p or "discipline=0.4" in p
-
-        if has_future:
-            options = [
-                f"我是{name}，我先用25分钟重做昨天最错的数学题组，再写3条复盘，避免重蹈覆辙。",
-                f"我是{name}，我今晚把英语错题按语法分类，只做两类薄弱点，防止再次失分。",
-                f"我是{name}，我会先稳住情绪，按番茄钟完成物理专题，再记录一次卡点原因。",
-            ]
-            return self._pick(p, options)
-        if exam_ctx and high_anxiety:
-            options = [
-                f"我是{name}，考前先做10分钟呼吸和公式默写，再做一套中等题，先把手感找回来。",
-                f"我是{name}，我先把焦虑写成清单，只解最关键3题，避免被难题拖垮。",
-            ]
-            return self._pick(p, options)
-        if high_social:
-            options = [
-                f"我是{name}，我先和同桌互讲一题化学大题，再独立完成同类题检验是否真懂。",
-                f"我是{name}，我会先答疑30分钟，再锁定自己语文阅读错因，避免只顾别人。",
-            ]
-            return self._pick(p, options)
-        if low_discipline:
-            options = [
-                f"我是{name}，我先关掉手机45分钟，只做数学填空12题，完成后再休息10分钟。",
-                f"我是{name}，我把今天拆成三段任务，每段只做一科，先把最容易拖延的英语完成。",
-            ]
-            return self._pick(p, options)
-
-        options = [
-            f"我是{name}，我先完成今天最弱科目的错题复盘，再用30分钟做同类迁移题巩固。",
-            f"我是{name}，我会先做一套限时训练，再按失分点回补知识，确保今天有可见进步。",
-            f"我是{name}，我先把学习计划压缩为三件事，逐项打勾执行，避免低效熬时长。",
-        ]
-        return self._pick(p, options)
+        return self._build_decision_json(prompt)
 
 
 class MockLLM(BaseLLM):
     """测试模式 LLM Mock - 不需要真实 API 调用
-    
+
     特点：
-    - 从 JSON 文件读取预定义响应（约10000条）
+    - 输出结构化 Decision JSON（与 RuleBasedLLM 同 schema）
     - 确定性响应（相同输入相同输出）
-    - 基于学生上下文智能匹配响应
+    - 基于场景检测选择 primary_action
     - 无网络依赖，适合快速测试
     """
-    
+
     provider = "mock"
-    
-    def __init__(self, mode: str = "deterministic") -> None:
+
+    def __init__(self, mode: str = "deterministic", config: Any = None) -> None:
         super().__init__()
         self.mode = mode
         self._call_log: list[str] = []
-        self._responses: list[dict] = []
-        self._responses_by_scene: dict[str, list[str]] = {}
+        self._narratives_by_scene: dict[str, list[str]] = {}
+        from v1.scenarios.config import ScenarioConfig
+        self._config: ScenarioConfig = config or ScenarioConfig.build_default()
+
+    @property
+    def _exam_keywords(self) -> tuple[str, ...]:
+        return tuple(self._config.narrative.exam_context_keywords) or ("月考", "期中", "一模", "二模", "高考")
         self._load_responses()
-    
+
     def _load_responses(self) -> None:
-        """从 JSON 文件加载响应"""
-        import json as json_module
-        from pathlib import Path
-        
-        # 尝试从多个位置加载
+        """从 JSON 文件加载 narrative 候选（作为 Decision.narrative 的来源）。"""
         possible_paths = [
             Path(__file__).parent.parent.parent / "config" / "mock_responses.json",
             Path("v1/config/mock_responses.json"),
         ]
-        
         for path in possible_paths:
-            if path.exists():
-                try:
-                    with open(path, "r", encoding="utf-8") as f:
-                        data = json_module.load(f)
-                        self._responses = data.get("responses", [])
-                        # 按场景分组
-                        for item in self._responses:
-                            scene = item.get("scene", "general")
-                            response = item.get("response", "")
-                            if scene not in self._responses_by_scene:
-                                self._responses_by_scene[scene] = []
-                            self._responses_by_scene[scene].append(response)
-                        return
-                except Exception:
-                    pass
-        
-        # 如果加载失败，使用默认响应
-        self._responses_by_scene = {
-            "general": [
-                "我会按计划复习，先回顾昨天的知识点，再预习明天的内容。",
-                "我先做30分钟限时训练，然后分析错题原因，确保真正掌握。",
-            ]
-        }
-    
+            if not path.exists():
+                continue
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                for item in data.get("responses", []):
+                    scene = item.get("scene", "general")
+                    response = item.get("response", "")
+                    if not response:
+                        continue
+                    self._narratives_by_scene.setdefault(scene, []).append(response)
+                return
+            except Exception:
+                continue
+
     @staticmethod
     def _pick(prompt: str, options: list[str]) -> str:
         if not options:
             return ""
         idx = int(hashlib.md5(prompt.encode("utf-8")).hexdigest(), 16) % len(options)
         return options[idx]
-    
+
+    @staticmethod
+    def _extract_name(prompt: str) -> str:
+        if "你是" in prompt:
+            try:
+                return prompt.split("你是", 1)[1].split("，", 1)[0]
+            except Exception:
+                pass
+        return "我"
+
+    @staticmethod
+    def _detect_scene(prompt: str, exam_keywords: tuple[str, ...] = ()) -> dict[str, Any]:
+        has_future = "[来自未来的记忆]" in prompt or "来自未来的记忆" in prompt
+        exam_ctx = any(k in prompt for k in exam_keywords) if exam_keywords else False
+        anxiety_match = re.search(r"^anxiety=([0-9.]+)", prompt, re.MULTILINE)
+        anxiety = float(anxiety_match.group(1)) if anxiety_match else 0.5
+        social_match = re.search(r"^social=([0-9.]+)", prompt, re.MULTILINE)
+        social = float(social_match.group(1)) if social_match else 0.5
+        discipline_match = re.search(r"^discipline=([0-9.]+)", prompt, re.MULTILINE)
+        discipline = float(discipline_match.group(1)) if discipline_match else 0.5
+        return {
+            "has_future": has_future,
+            "exam_ctx": exam_ctx,
+            "high_anxiety": anxiety > 0.65,
+            "high_social": social > 0.65,
+            "low_discipline": discipline < 0.4,
+        }
+
+    SCENE_ACTION_MAP: dict[str, dict[str, Any]] = {
+        "future_memory": {"type": "study", "subject": "math", "method": "review_errors", "intensity": 0.7, "future_ref": True},
+        "exam_anxiety":  {"type": "study", "subject": "math", "method": "drill_practice", "intensity": 0.6, "future_ref": False},
+        "social_type":  {"type": "study", "subject": "chinese", "method": "ask_peer", "intensity": 0.7, "future_ref": False},
+        "low_discipline": {"type": "study", "subject": "math", "method": "targeted_practice", "intensity": 0.75, "future_ref": False},
+        "general":      {"type": "study", "subject": "math", "method": "review_errors", "intensity": 0.7, "future_ref": False},
+        "morning":      {"type": "study", "subject": None, "method": "free_study", "intensity": 0.65, "future_ref": False},
+        "afternoon":    {"type": "study", "subject": "math", "method": "drill_practice", "intensity": 0.7, "future_ref": False},
+        "evening":      {"type": "study", "subject": None, "method": "review_notes", "intensity": 0.65, "future_ref": False},
+        "weekend":      {"type": "rest", "subject": None, "method": "relax", "intensity": 0.5, "future_ref": False},
+    }
+
+    def _resolve_scene(self, prompt: str, scene: dict[str, Any]) -> str:
+        if scene["has_future"]:
+            return "future_memory"
+        if scene["exam_ctx"] and scene["high_anxiety"]:
+            return "exam_anxiety"
+        if scene["high_social"]:
+            return "social_type"
+        if scene["low_discipline"]:
+            return "low_discipline"
+        import random as _random
+        scenes = ["general", "morning", "afternoon", "evening", "weekend"]
+        if self.mode == "random":
+            return _random.choice(scenes)
+        return self._pick(prompt, scenes)
+
+    def _build_decision_json(self, prompt: str) -> str:
+        scene_info = self._detect_scene(prompt, exam_keywords=self._exam_keywords)
+        name = self._extract_name(prompt)
+        scene_name = self._resolve_scene(prompt, scene_info)
+        action_template = self.SCENE_ACTION_MAP.get(scene_name, self.SCENE_ACTION_MAP["general"])
+
+        narratives = self._narratives_by_scene.get(scene_name) or self._narratives_by_scene.get("general")
+        if narratives:
+            narrative = self._pick(prompt, narratives).replace("{name}", name)
+        else:
+            narrative = f"我是{name}，按计划完成今天的学习任务。"
+
+        decision = {
+            "narrative": narrative,
+            "primary_action": {
+                "type": action_template["type"],
+                "subject": action_template.get("subject"),
+                "method": action_template["method"],
+                "duration_hours": 1.5,
+                "intensity": action_template.get("intensity", 0.7),
+                "target_peer_id": None,
+            },
+            "secondary_action": None,
+            "emotion_report": {
+                "mood_shift": 0.01,
+                "anxiety_shift": -0.02 if scene_info["has_future"] else 0.0,
+                "fatigue_shift": 0.03,
+            },
+            "reflection": "今天按计划执行",
+            "future_memory_referenced": action_template.get("future_ref", False),
+        }
+        return json.dumps(decision, ensure_ascii=False)
+
     async def acompletion(self, prompt: str) -> str:
         self.call_count += 1
         self._call_log.append(prompt[:100])
-        
-        # 解析学生信息
-        name = "我"
-        if "你是" in prompt:
-            try:
-                name = prompt.split("你是", 1)[1].split("，", 1)[0]
-            except Exception:
-                name = "我"
-        
-        # 解析上下文，确定场景
-        has_future = "来自未来的记忆" in prompt
-        exam_ctx = any(k in prompt for k in ["月考", "期中", "一模", "二模", "高考"])
-        high_anxiety = any(f"anxiety={v}" in prompt for v in ["0.7", "0.8", "0.9"])
-        high_social = any(f"social={v}" in prompt for v in ["0.7", "0.8", "0.9"])
-        low_discipline = any(f"discipline={v}" in prompt for v in ["0.2", "0.3", "0.4"])
-        
-        # 根据上下文选择场景
-        if has_future:
-            scene = "future_memory"
-        elif exam_ctx and high_anxiety:
-            scene = "exam_anxiety"
-        elif high_social:
-            scene = "social_type"
-        elif low_discipline:
-            scene = "low_discipline"
-        else:
-            # 根据时间随机选择场景
-            import random
-            scenes = ["general", "morning", "afternoon", "evening", "weekend"]
-            scene = random.choice(scenes)
-        
-        # 从对应场景获取响应
-        if scene in self._responses_by_scene and self._responses_by_scene[scene]:
-            response = self._pick(prompt, self._responses_by_scene[scene])
-        elif "general" in self._responses_by_scene and self._responses_by_scene["general"]:
-            response = self._pick(prompt, self._responses_by_scene["general"])
-        else:
-            response = f"我是{name}，我会按计划完成今天的学习任务。"
-        
-        # 将{name}占位符替换为实际学生名字
-        response = response.replace("{name}", name)
-        
-        return response
-    
+        return self._build_decision_json(prompt)
+
     def get_call_log(self) -> list[str]:
-        """获取调用记录"""
         return self._call_log.copy()
 
 
@@ -437,6 +523,7 @@ class OpenAICompatConfig:
     request_timeout_soft: float = 10.0  # 软超时（提前取消）
     enable_concurrency_limit: bool = True  # 启用并发限制
     max_concurrent_requests: int = 8  # 最大并发请求数
+    enable_structured_output: bool = True  # 请求 JSON 结构化输出（response_format=json_object）
 
 
 class PromptNormalizer:
@@ -545,6 +632,9 @@ class OpenAICompatibleLLM(BaseLLM):
         self._concurrency_semaphore: asyncio.Semaphore | None = None
         if cfg.enable_concurrency_limit:
             self._concurrency_semaphore = asyncio.Semaphore(cfg.max_concurrent_requests)
+
+        # 结构化输出支持探测：首次失败时降级为纯文本
+        self._supports_response_format: bool | None = None
 
     def _get_cache_key(self, prompt: str) -> str:
         """获取缓存键，根据配置决定是否使用语义化键。"""
@@ -658,16 +748,71 @@ class OpenAICompatibleLLM(BaseLLM):
                     logger.debug(f"[{request_id}] Request details - temperature: {self._cfg.temperature}, max_tokens: {self._cfg.max_tokens}, timeout: {use_timeout}s")
 
                     # 使用 OpenAI 客户端调用
-                    resp = await asyncio.wait_for(
-                        self._client.chat.completions.create(
-                            model=self._model,
-                            messages=[{"role": "user", "content": prompt}],
-                            temperature=self._cfg.temperature,
-                            max_tokens=self._cfg.max_tokens,
+                    create_kwargs: dict[str, Any] = {
+                        "model": self._model,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "temperature": self._cfg.temperature,
+                        "max_tokens": self._cfg.max_tokens,
+                        "timeout": use_timeout,
+                    }
+                    if (
+                        self._cfg.enable_structured_output
+                        and self._supports_response_format is not False
+                    ):
+                        create_kwargs["response_format"] = {"type": "json_object"}
+
+                    try:
+                        resp = await asyncio.wait_for(
+                            self._client.chat.completions.create(**create_kwargs),
                             timeout=use_timeout,
-                        ),
-                        timeout=use_timeout
-                    )
+                        )
+                    except (TypeError, ValueError) as schema_err:
+                        # 客户端不接受 response_format 参数（旧版 SDK）
+                        if "response_format" in create_kwargs:
+                            self._supports_response_format = False
+                            logger.warning(
+                                f"[{request_id}] response_format unsupported by SDK, "
+                                f"downgrading: {schema_err}"
+                            )
+                            create_kwargs.pop("response_format", None)
+                            resp = await asyncio.wait_for(
+                                self._client.chat.completions.create(**create_kwargs),
+                                timeout=use_timeout,
+                            )
+                        else:
+                            raise
+                    except Exception as exc:
+                        # 服务端不支持 response_format 时降级重试一次
+                        msg_lower = str(exc).lower()
+                        supports_flag_unknown = self._supports_response_format is None
+                        looks_unsupported = any(
+                            kw in msg_lower
+                            for kw in (
+                                "response_format",
+                                "json_object",
+                                "unrecognized argument",
+                                "unsupported parameter",
+                                "unknown parameter",
+                                "bad request",
+                            )
+                        )
+                        if (
+                            "response_format" in create_kwargs
+                            and supports_flag_unknown
+                            and looks_unsupported
+                        ):
+                            self._supports_response_format = False
+                            logger.warning(
+                                f"[{request_id}] response_format unsupported by server, "
+                                f"downgrading to plain text"
+                            )
+                            create_kwargs.pop("response_format", None)
+                            resp = await asyncio.wait_for(
+                                self._client.chat.completions.create(**create_kwargs),
+                                timeout=use_timeout,
+                            )
+                        else:
+                            raise
 
                     latency = time.perf_counter() - start
 

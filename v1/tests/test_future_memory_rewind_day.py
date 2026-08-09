@@ -25,6 +25,6 @@ def test_future_memory_uses_rewind_day_and_date() -> None:
     )
 
     text = agent.custom_data_pool["future_memory"]
-    assert "高三第 6 天（Day 5）" in text
+    assert "高三第6天（Day 5）" in text
     assert "日期 2024-08-06" in text
     assert "高三第一天" not in text

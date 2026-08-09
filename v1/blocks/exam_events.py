@@ -60,10 +60,12 @@ class ExamEvents:
         },
     }
 
-    def __init__(self, rng_seed=None, cheating_config=None, super_config=None):
+    def __init__(self, rng_seed=None, cheating_config=None, super_config=None, config=None):
         self._rng = random.Random(rng_seed)
         self._cheating_config = cheating_config or {}
         self._super_config = super_config or {}
+        from v1.scenarios.config import ScenarioConfig
+        self._config = config or ScenarioConfig.build_default()
 
     def cheating_probability(self, profile, pool, exam_importance):
         personality = profile.get("personality", {})
@@ -80,14 +82,7 @@ class ExamEvents:
             + cheating_tendency
         )
 
-        importance_map = {
-            "月考": 1.0,
-            "期中": 1.2,
-            "期末": 1.3,
-            "一模": 1.1,
-            "二模": 1.1,
-            "高考": 0.3,
-        }
+        importance_map = self._config.milestones.importance_table
         imp = importance_map.get(exam_importance, 1.0)
 
         score_factor = max(0, (500 - score) / 500) * 0.2
@@ -97,7 +92,7 @@ class ExamEvents:
         phone = base_tendency * imp * 0.15 + score_factor * 0.3
         leaked = 0.01
 
-        if exam_importance == "高考":
+        if exam_importance == self._config.milestones.final_milestone_label:
             peek *= 0.1
             note *= 0.1
             phone *= 0.1
@@ -113,7 +108,9 @@ class ExamEvents:
     def check_cheating(self, profile, pool, exam_importance, subject):
         probs = self.cheating_probability(profile, pool, exam_importance)
 
-        major_exams = {"期中", "期末", "一模", "二模", "高考"}
+        # "major exams" = 任何 importance > 1.0 的里程碑
+        importance_map = self._config.milestones.importance_table
+        major_exams = {label for label, imp in importance_map.items() if imp >= 1.0}
 
         for cheat_type in self.CHEAT_TYPES:
             prob = probs[cheat_type]

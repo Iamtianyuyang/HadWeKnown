@@ -3,6 +3,11 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, asdict
 from statistics import mean, pstdev
+from typing import Any
+
+from v1.blocks.decision_effects import score_method_factor
+from v1.blocks.decision_schema import Decision
+from v1.scenarios.config import ScenarioConfig, ScoreDimension
 
 
 @dataclass
@@ -15,57 +20,52 @@ class SubjectState:
 
 
 class SubjectManager:
+    """学科分数管理器。学科定义从 ScenarioConfig.subjects 读取，不再硬编码。"""
 
-    SUBJECTS = ["chinese", "math", "english", "physics", "chemistry", "biology"]
-    MAX_SCORES = {
-        "chinese": 150, "math": 150, "english": 150,
-        "physics": 100, "chemistry": 100, "biology": 100,
-    }
-    GROWTH_RATES = {
-        "chinese": 0.6, "math": 1.0, "english": 0.7,
-        "physics": 0.85, "chemistry": 0.8, "biology": 0.9,
-    }
-    MATTHEW_EFFECT = {
-        "chinese": 0.3, "math": 0.8, "english": 0.4,
-        "physics": 0.6, "chemistry": 0.5, "biology": 0.4,
-    }
-    SUBJECT_HIGH_EFFICIENCY = {
-        "chinese": ["阅读", "作文", "古诗文", "文言文", "素材", "赏析"],
-        "math": ["推导", "证明", "归纳", "变式", "举一反三", "错题", "复盘"],
-        "english": ["听力", "阅读理解", "完形", "作文模板", "词汇", "语法"],
-        "physics": ["受力分析", "模型", "推导", "实验", "公式", "电磁"],
-        "chemistry": ["方程式", "实验", "推断", "有机", "离子", "摩尔"],
-        "biology": ["背诵", "记忆", "知识点", "遗传", "实验", "细胞"],
-    }
-    MEDIUM_EFFICIENCY = ["刷题", "做题", "练习", "看书", "学习", "自习", "复习"]
-    LOW_EFFICIENCY = ["发呆", "走神", "睡觉", "小说", "漫画", "游戏", "视频", "追剧"]
-    NEGATIVE = ["盲刷", "摆烂", "拖延", "随机", "放弃", "崩溃"]
+    # Backward-compat class constants: reflect default (gaokao) config.
+    # For instance-specific subject list, use `mgr.subject_names`.
+    SUBJECTS: list[str] = [d.name for d in ScenarioConfig.build_default().subjects]
+    MAX_SCORES: dict[str, float] = {d.name: d.max_score for d in ScenarioConfig.build_default().subjects}
+    GROWTH_RATES: dict[str, float] = {d.name: d.growth_rate for d in ScenarioConfig.build_default().subjects}
+    MATTHEW_EFFECT: dict[str, float] = {d.name: d.matthew_effect for d in ScenarioConfig.build_default().subjects}
 
     def __init__(
         self,
         initial_scores: dict[str, float] | None = None,
         total_score: float | None = None,
         score_model: dict | None = None,
+        config: ScenarioConfig | None = None,
     ) -> None:
+        self._config = config or ScenarioConfig.build_default()
+        self._subjects_cfg: list[ScoreDimension] = self._config.subjects
         sm = score_model or {}
         self._score_min = float(sm.get("score_min", 200.0))
         self._score_max = float(sm.get("score_max", 750.0))
         self.subjects: dict[str, SubjectState] = {}
         if initial_scores is not None:
-            for name in self.SUBJECTS:
-                sc = initial_scores.get(name, 0.0)
-                mx = self.MAX_SCORES[name]
+            for dim in self._subjects_cfg:
+                sc = initial_scores.get(dim.name, 0.0)
+                mx = dim.max_score
                 ability = min(1.0, sc / (mx * 0.9)) if sc > 0 else 0.1
-                self.subjects[name] = SubjectState(score=sc, max_score=mx, ability=ability)
+                self.subjects[dim.name] = SubjectState(score=sc, max_score=mx, ability=ability)
         elif total_score is not None:
-            avg_rate = total_score / 750.0
-            for name in self.SUBJECTS:
-                mx = self.MAX_SCORES[name]
-                sc = avg_rate * mx
-                ability = min(1.0, sc / (mx * 0.9))
-                self.subjects[name] = SubjectState(score=sc, max_score=mx, ability=ability)
+            avg_rate = total_score / sum(d.max_score for d in self._subjects_cfg)
+            for dim in self._subjects_cfg:
+                sc = avg_rate * dim.max_score
+                ability = min(1.0, sc / (dim.max_score * 0.9))
+                self.subjects[dim.name] = SubjectState(score=sc, max_score=dim.max_score, ability=ability)
         self._clamp_total_score()
         self._update_weak_labels()
+
+    @property
+    def subject_names(self) -> list[str]:
+        return [d.name for d in self._subjects_cfg]
+
+    def _dimension(self, name: str) -> ScoreDimension:
+        for d in self._subjects_cfg:
+            if d.name == name:
+                return d
+        raise KeyError(f"Subject '{name}' not in config")
 
     def total_score(self) -> float:
         return sum(s.score for s in self.subjects.values())
@@ -138,20 +138,30 @@ class SubjectManager:
         for name, s in self.subjects.items():
             s.is_weak = rates[name] < avg - 0.15
 
-    def method_factor(self, subject: str, decision: str) -> float:
-        score = 0.5
-        high_words = self.SUBJECT_HIGH_EFFICIENCY.get(subject, [])
-        score += sum(0.08 for w in high_words if w in decision)
-        has_high = any(w in decision for w in high_words)
-        if not has_high and any(w in decision for w in self.MEDIUM_EFFICIENCY):
-            score += 0.03
-        score -= sum(0.12 for w in self.LOW_EFFICIENCY if w in decision)
-        score -= sum(0.15 for w in self.NEGATIVE if w in decision)
-        return max(0.1, min(1.2, score))
+    def method_factor(self, subject: str, decision: Decision | str) -> float:
+        """Compute method factor in [0.1, 1.2] for a given subject.
+
+        Structured decision path:
+        - non-study action -> 0.1 (minimal)
+        - study without subject -> 0.7 * base (general study, applies to all)
+        - study targeting this subject -> full base
+        - study targeting different subject -> 0.2 * base (spillover)
+        """
+        if isinstance(decision, str):
+            return 0.5
+        primary = decision.primary_action
+        if primary.type != "study":
+            return 0.1
+        base = score_method_factor(decision)
+        if primary.subject is None:
+            return max(0.1, min(1.2, base * 0.7))
+        if primary.subject == subject:
+            return max(0.1, min(1.2, base))
+        return max(0.1, min(1.2, base * 0.2))
 
     def daily_update(
         self,
-        decision: str,
+        decision: Decision | str,
         mood: float,
         anxiety: float,
         sleep_hours: float,
@@ -180,7 +190,13 @@ class SubjectManager:
         imb = self.imbalance_penalty()
         deltas: dict[str, float] = {}
 
-        for name in self.SUBJECTS:
+        weak_subject_targeted = False
+        if isinstance(decision, Decision) and decision.primary_action.subject is not None:
+            weak_subject_targeted = (
+                decision.primary_action.subject in self.get_weak_subjects()
+            )
+
+        for name in self.subject_names:
             s = self.subjects[name]
             mf = self.method_factor(name, decision)
 
@@ -189,7 +205,7 @@ class SubjectManager:
             ceiling_factor = max(0.15, 1.0 - score_ratio * 0.8)
 
             # 马太效应: 非线性，高能力者优势更大
-            matthew = 1.0 + self.MATTHEW_EFFECT[name] * max(0, s.ability - 0.5) ** 1.3
+            matthew = 1.0 + self._dimension(name).matthew_effect * max(0, s.ability - 0.5) ** 1.3
 
             # 焦虑效应: 倒U型，适度焦虑提升专注力
             optimal_anxiety = 0.45
@@ -235,8 +251,10 @@ class SubjectManager:
             # 信心加成: 适度信心提升学习效果
             confidence_bonus = 1.0 + (confidence - 0.5) * 0.2
 
-            # 弱科额外投入: 弱科需要更多关注
-            weak_bonus = 1.15 if s.is_weak and "弱科" in decision else 1.0
+            # 弱科额外投入: 若决策明确针对弱科，提升学习效果
+            weak_bonus = 1.15 if (s.is_weak and weak_subject_targeted and
+                                  isinstance(decision, Decision) and
+                                  decision.primary_action.subject == name) else 1.0
 
             base = (
                 (mood_factor * mood_weight + mf * method_weight)
@@ -244,7 +262,7 @@ class SubjectManager:
                 * daily_gain
                 * sleep_factor
                 * ceiling_factor
-                * self.GROWTH_RATES[name]
+                * self._dimension(name).growth_rate
                 * matthew
                 * anxiety_factor
                 * fatigue_penalty
@@ -260,7 +278,7 @@ class SubjectManager:
             delta = base + noise
             s.score = max(0.0, min(s.max_score, s.score + delta))
             s.daily_delta = delta
-            s.ability = min(1.0, s.ability + 0.001 * abs(delta) * self.GROWTH_RATES[name])
+            s.ability = min(1.0, s.ability + 0.001 * abs(delta) * self._dimension(name).growth_rate)
             deltas[name] = round(delta, 4)
 
         self._clamp_total_score()
@@ -271,14 +289,17 @@ class SubjectManager:
         return {name: asdict(s) for name, s in self.subjects.items()}
 
     @classmethod
-    def from_dict(cls, data: dict) -> SubjectManager:
+    def from_dict(cls, data: dict, config: ScenarioConfig | None = None) -> SubjectManager:
+        cfg = config or ScenarioConfig.build_default()
         mgr = cls.__new__(cls)
+        mgr._config = cfg
+        mgr._subjects_cfg = cfg.subjects
         mgr._score_min = 200.0
         mgr._score_max = 750.0
         mgr.subjects = {}
-        for name in cls.SUBJECTS:
-            d = data[name]
-            mgr.subjects[name] = SubjectState(**d)
+        for dim in cfg.subjects:
+            d = data[dim.name]
+            mgr.subjects[dim.name] = SubjectState(**d)
         mgr._clamp_total_score()
         mgr._update_weak_labels()
         return mgr

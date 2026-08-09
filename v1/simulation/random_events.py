@@ -23,6 +23,7 @@ class RandomEvent:
     effects: dict[str, float]  # 对各因子的影响 {factor: delta}
     description: str = ""  # 人类可读描述
     relationship_effects: dict[str, float] | None = None  # 对关系的影响 {other_id: delta}
+    scenario: str | None = None  # 所属情景 ID；None=通用事件，所有场景可用
 
 
 class RandomEventPool:
@@ -32,6 +33,48 @@ class RandomEventPool:
         self.events: list[RandomEvent] = []
         self._load_core_events()
         self._generate_variations()
+        # 给现有所有事件打 scenario="gaokao" tag（向后兼容：现有 1724 行事件都默认属于 gaokao）
+        for event in self.events:
+            if event.scenario is None:
+                event.scenario = "gaokao"
+        # 加入一组通用事件（scenario=None），保证非 gaokao 场景也有事件可触发
+        self._load_generic_events()
+
+    def _load_generic_events(self) -> None:
+        """通用事件：与具体情景无关，所有场景共享。"""
+        generic_events = [
+            RandomEvent(id="generic_family_argument", category="family",
+                template="【家庭变故】家人之间发生了争执，影响了你的心情。",
+                base_probability=0.03, conditions=["any"],
+                effects={"mood": -0.08, "anxiety": 0.06, "sleep": -0.3},
+                scenario=None),
+            RandomEvent(id="generic_health_cold", category="health",
+                template="【身体不适】感冒了，效率下降。",
+                base_probability=0.04, conditions=["any"],
+                effects={"mood": -0.05, "sleep": -0.2, "fatigue": 0.1},
+                scenario=None),
+            RandomEvent(id="generic_weather_rain", category="daily",
+                template="【天气影响】今天一直在下雨，出门不便。",
+                base_probability=0.05, conditions=["any"],
+                effects={"mood": -0.03},
+                scenario=None),
+            RandomEvent(id="generic_sleep_insomnia", category="mental",
+                template="【睡眠】昨晚失眠，今天精神不济。",
+                base_probability=0.04, conditions=["any"],
+                effects={"mood": -0.04, "sleep": -0.4, "fatigue": 0.15},
+                scenario=None),
+            RandomEvent(id="generic_social_chat", category="social",
+                template="【社交】和朋友聊了一会儿，心情好多了。",
+                base_probability=0.05, conditions=["any"],
+                effects={"mood": 0.05, "anxiety": -0.03, "social": 0.02},
+                scenario=None),
+            RandomEvent(id="generic_breakthrough", category="mental",
+                template="【顿悟】某个长期困扰的问题突然有了思路。",
+                base_probability=0.02, conditions=["any"],
+                effects={"mood": 0.08, "confidence": 0.04},
+                scenario=None),
+        ]
+        self.events.extend(generic_events)
 
     def _load_core_events(self) -> None:
         """加载核心手写事件。"""
@@ -1630,8 +1673,13 @@ class RandomEventPool:
         rng: random.Random,
         day: int,
         days_until_exam: int = 365,
+        scenario_id: str | None = None,
     ) -> list[RandomEvent]:
-        """根据当前状态和概率触发事件。"""
+        """根据当前状态和概率触发事件。
+
+        Args:
+            scenario_id: 当前情景 ID。事件 scenario=None（通用）或 scenario==scenario_id 才会触发。
+        """
         triggered = []
         anxiety = float(state.get("anxiety", 0.5))
         social = float(state.get("social", 0.5))
@@ -1639,6 +1687,8 @@ class RandomEventPool:
         exam_proximity = max(0, 1.0 - days_until_exam / 365.0)
 
         for event in self.events:
+            if scenario_id is not None and event.scenario is not None and event.scenario != scenario_id:
+                continue
             if not self._check_conditions(event, state, days_until_exam):
                 continue
 

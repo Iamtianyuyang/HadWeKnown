@@ -11,7 +11,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from v1.scenarios.config import ScenarioConfig
 
 
 @dataclass
@@ -44,6 +47,9 @@ class ScenarioTemplate:
     # 默认参数
     default_params: dict[str, Any] = field(default_factory=dict)
 
+    # ScenarioConfig（结构化配置；仅 gaokao 模板默认带 config，其他模板留 None 表示 stub）
+    config: "ScenarioConfig | None" = None
+
 
 # 预设场景列表
 TEMPLATES: dict[str, ScenarioTemplate] = {}
@@ -57,6 +63,11 @@ def _register(template: ScenarioTemplate) -> None:
 # ============================================================
 # 1. 高考冲刺（默认场景）
 # ============================================================
+def _gaokao_config():
+    from v1.scenarios.gaokao_config import GaokaoConfig
+    return GaokaoConfig.build()
+
+
 _register(ScenarioTemplate(
     id="gaokao",
     name="高考冲刺",
@@ -125,6 +136,7 @@ _register(ScenarioTemplate(
         "rewind_day": 180,
         "request_interval_seconds": 0,
     },
+    config=_gaokao_config(),
 ))
 
 

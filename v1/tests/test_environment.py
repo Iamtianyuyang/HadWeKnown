@@ -9,7 +9,7 @@ def test_environment_events_and_day_advance(asyncio_run):
     assert "月考#1" in ctx_day_30
 
     ctx_day_181 = asyncio_run(env.get_context("agent_001", day=180))
-    assert "第二学期开始" in ctx_day_181
+    assert "开学" in ctx_day_181
 
     pool = {"mood": 0.5, "study_hours": 8}
     env.apply_rest_effects(pool, day=6, profile={"personality": {"social": 0.8, "anxiety": 0.6}})
