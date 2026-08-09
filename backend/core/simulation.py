@@ -19,6 +19,23 @@ from backend.llm.base import BaseLLM
 logger = logging.getLogger(__name__)
 
 
+
+def _fallback_decision(agent, context):
+    """LLM 失败时的兜底决策（对齐 v1 StudyBlock 的容错路径）。"""
+    from v1.blocks.decision_schema import Decision
+    return Decision.from_json(
+        "", profile=agent.profile, pool=agent.custom_data_pool, context=context
+    )
+
+
+def _decision_text(decision) -> str:
+    """将 Decision 或 str 统一为可展示/可序列化文本。"""
+    from v1.blocks.decision_schema import Decision
+    if isinstance(decision, Decision):
+        return decision.to_json()
+    return str(decision or "").strip()
+
+
 class SimulationEngine:
     """仿真引擎核心
 
@@ -126,7 +143,7 @@ class SimulationEngine:
                 logger.error(f"LLM batch failed: {e}")
                 # 回退到默认决策
                 decisions = [
-                    agent.study_block._fallback_decision(agent.profile, agent.custom_data_pool, context)
+                    _fallback_decision(agent, context)
                     for agent, context in batch
                 ]
 
@@ -187,7 +204,7 @@ class SimulationEngine:
             "day": day,
             "agent_id": agent.id,
             "name": agent.name,
-            "decision": decision,
+            "decision": _decision_text(decision),
             "daily_score": round(float(agent.custom_data_pool.get("score", 0)), 2),
             "score": round(float(agent.custom_data_pool.get("score", 0)), 2),
             "mood": round(float(agent.custom_data_pool.get("mood", 0.5)), 4),

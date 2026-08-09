@@ -23,6 +23,22 @@ from v1.simulation.run import _build_llm, _load_simulation_config, _resolve_run_
 from v1.simulation.llm import set_log_callback, set_log_context
 
 
+def _decision_text(decision) -> str:
+    """将 Decision 或 str 统一为可展示/可序列化文本。"""
+    from v1.blocks.decision_schema import Decision
+    if isinstance(decision, Decision):
+        return decision.to_json()
+    return str(decision or "").strip()
+
+
+def _fallback_decision(agent, context):
+    """LLM 失败时的兜底决策（对齐 v1 StudyBlock.forward 的容错路径）。"""
+    from v1.blocks.decision_schema import Decision
+    return Decision.from_json(
+        "", profile=agent.profile, pool=agent.custom_data_pool, context=context
+    )
+
+
 @dataclass
 class RuntimeConfig:
     start_day: int
@@ -544,7 +560,7 @@ class SimulationService:
             emotional_valence=(row or {}).get("emotional_valence"),
             exam_difficulty=(row or {}).get("exam_difficulty") or data.get("exam_difficulty"),
             day=day,
-            last_decision=decision or (row or {}).get("decision") or "本日决策生成中",
+            last_decision=_decision_text(decision) if decision else (row or {}).get("decision") or "本日决策生成中",
             future_memory=(row or {}).get("future_memory", data.get("future_memory")),
             recent_teacher_interactions=recent_teacher,
         )
@@ -565,26 +581,26 @@ class SimulationService:
                 raise
             agent.custom_data_pool.setdefault("anxiety_level", float(agent.profile.get("personality", {}).get("anxiety", 0.5)))
             agent.custom_data_pool.setdefault("sleep_hours", 6.5)
-            decision = agent.study_block._fallback_decision(agent.profile, agent.custom_data_pool, context)
+            decision = _fallback_decision(agent, context)
             agent.study_block.update_from_decision(decision, context)
             self._push_log("warn", f"{agent.name} 的 LLM 请求被取消，已回退到默认决策", agent_id=agent.id, day=day)
         except Exception as exc:
             agent.custom_data_pool.setdefault("anxiety_level", float(agent.profile.get("personality", {}).get("anxiety", 0.5)))
             agent.custom_data_pool.setdefault("sleep_hours", 6.5)
-            decision = agent.study_block._fallback_decision(agent.profile, agent.custom_data_pool, context)
+            decision = _fallback_decision(agent, context)
             agent.study_block.update_from_decision(decision, context)
             self._push_log("warn", f"{agent.name} 的 LLM 请求失败，已回退到默认决策: {exc}", agent_id=agent.id, day=day)
 
         exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile) if exam_label else None
         current_score = float(agent.custom_data_pool["score"])
         delta = round(current_score - previous_daily_score, 2)
-        entertainment_activity = self._entertainment_activity(decision)
+        entertainment_activity = self._entertainment_activity(_decision_text(decision))
 
         row = {
             "day": day,
             "agent_id": agent.id,
             "name": agent.name,
-            "decision": decision,
+            "decision": _decision_text(decision),
             "daily_score": round(current_score, 2),
             "score": round(current_score, 2),
             "score_delta": delta,
@@ -626,7 +642,7 @@ class SimulationService:
             sleep_hours=row["sleep_hours"],
             entertainment_activity=row["entertainment_activity"],
             day=day,
-            last_decision=decision,
+            last_decision=_decision_text(decision),
             future_memory=row["future_memory"],
             subject_scores=subject_scores,
             weak_subjects=weak_subjects,
@@ -656,13 +672,13 @@ class SimulationService:
         exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile) if exam_label else None
         current_score = float(agent.custom_data_pool["score"])
         delta = round(current_score - previous_daily_score, 2)
-        entertainment_activity = self._entertainment_activity(decision)
+        entertainment_activity = self._entertainment_activity(_decision_text(decision))
 
         row = {
             "day": day,
             "agent_id": agent.id,
             "name": agent.name,
-            "decision": decision,
+            "decision": _decision_text(decision),
             "daily_score": round(current_score, 2),
             "score": round(current_score, 2),
             "score_delta": delta,
@@ -715,7 +731,7 @@ class SimulationService:
             sleep_hours=row["sleep_hours"],
             entertainment_activity=row["entertainment_activity"],
             day=day,
-            last_decision=decision,
+            last_decision=_decision_text(decision),
             future_memory=row["future_memory"],
             subject_scores=subject_scores,
             weak_subjects=weak_subjects,
@@ -757,15 +773,21 @@ class SimulationService:
             raise RuntimeError("empty response from LLM")
         return str(decision).strip()
 
-    async def _record_agent_memory(self, agent: StudentAgent, decision: str, context: str) -> None:
+    async def _record_agent_memory(self, agent: StudentAgent, decision, context: str) -> None:
         pool = agent.custom_data_pool
         subject_deltas = {
             name: s.daily_delta for name, s in getattr(agent.subject_manager, "subjects", {}).items()
         } if hasattr(agent, "subject_manager") and agent.subject_manager else {}
+        from v1.blocks.decision_schema import Decision
+        if not isinstance(decision, Decision):
+            decision = Decision.from_json(
+                str(decision or ""), profile=agent.profile, pool=pool, context=context
+            )
+        display = decision.narrative or _decision_text(decision)
         event_tags = agent._detect_event_tags(decision, context)
         await agent.memory.add_message(
             role="agent",
-            content=f"Day {pool['day']}: {decision}",
+            content=f"Day {pool['day']}: {display}",
             day=pool["day"],
             context=context,
             mood=pool["mood"],
@@ -1115,13 +1137,13 @@ class SimulationService:
                     exam_score = env.simulate_exam_score(agent.custom_data_pool, day, profile=agent.profile) if exam_label else None
                     current_score = float(agent.custom_data_pool["score"])
                     delta = round(current_score - previous_daily_score.get(agent.id, current_score), 2)
-                    entertainment_activity = self._entertainment_activity(decision)
+                    entertainment_activity = self._entertainment_activity(_decision_text(decision))
 
                     row = {
                         "day": day,
                         "agent_id": agent.id,
                         "name": agent.name,
-                        "decision": decision,
+                        "decision": _decision_text(decision),
                         "daily_score": round(current_score, 2),
                         "score": round(current_score, 2),
                         "score_delta": delta,
@@ -1165,7 +1187,7 @@ class SimulationService:
                         sleep_hours=row["sleep_hours"],
                         entertainment_activity=row["entertainment_activity"],
                         day=day,
-                        last_decision=decision,
+                        last_decision=_decision_text(decision),
                         future_memory=row["future_memory"],
                         subject_scores=subject_scores,
                         weak_subjects=weak_subjects,
@@ -1303,7 +1325,7 @@ class SimulationService:
                         if self.stop_requested:
                             raise
                         self._restore_agent_runtime(retry_agent, retry_snapshot)
-                        fallback = retry_agent.study_block._fallback_decision(retry_agent.profile, retry_agent.custom_data_pool, retry_context)
+                        fallback = _fallback_decision(retry_agent, retry_context)
                         result = await self._apply_agent_decision(
                             agent=retry_agent,
                             context=retry_context,
@@ -1322,7 +1344,7 @@ class SimulationService:
                         )
                     except Exception as exc:
                         self._restore_agent_runtime(retry_agent, retry_snapshot)
-                        fallback = retry_agent.study_block._fallback_decision(retry_agent.profile, retry_agent.custom_data_pool, retry_context)
+                        fallback = _fallback_decision(retry_agent, retry_context)
                         result = await self._apply_agent_decision(
                             agent=retry_agent,
                             context=retry_context,
@@ -1531,6 +1553,7 @@ class SimulationService:
         if self.llm and hasattr(self.llm, 'provider') and self.llm.provider == 'mock':
             self.controller.set_speed('max')
         self.task = asyncio.create_task(self._run_a_flow())
+        self.controller.task = self.task
         self._push_log(
             "info",
             "Timeline A 已启动",
@@ -1583,6 +1606,7 @@ class SimulationService:
         self.sim_state["timeline"] = "B"
         self._prepare_replay_dir("B", clear=True)
         self.task = asyncio.create_task(self._run_b_flow())
+        self.controller.task = self.task
         self._push_log(
             "info",
             "Timeline B 已启动",

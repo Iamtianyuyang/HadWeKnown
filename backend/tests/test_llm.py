@@ -121,3 +121,81 @@ class TestCircuitBreaker:
         await cb.acquire()
         await cb.record_success()
         assert cb.state.value == "closed"
+
+
+class TestSemanticCacheNormalization:
+    """语义化缓存键归一化测试（连续值离散化）"""
+
+    def test_score_bucketed_by_10(self):
+        cache = SemanticCache()
+        cache.set("当前成绩: 523，请给出建议", "r1")
+        assert cache.get("当前成绩: 525，请给出建议") == "r1"
+
+    def test_score_different_bucket(self):
+        cache = SemanticCache()
+        cache.set("成绩: 523", "r1")
+        assert cache.get("成绩: 531") is None  # 530 档 != 520 档
+
+    def test_mood_bucketed_by_0_1(self):
+        cache = SemanticCache()
+        cache.set("mood:0.72", "r1")
+        assert cache.get("mood:0.73") == "r1"
+        assert cache.get("mood:0.81") is None
+
+    def test_chinese_mood_param(self):
+        cache = SemanticCache()
+        cache.set("情绪:0.72", "r1")
+        assert cache.get("情绪:0.73") == "r1"
+
+    def test_anxiety_param(self):
+        cache = SemanticCache()
+        cache.set("anxiety:0.43", "r1")
+        assert cache.get("anxiety:0.44") == "r1"
+
+    def test_sleep_bucketed_by_0_5(self):
+        cache = SemanticCache()
+        cache.set("sleep:6.6", "r1")
+        assert cache.get("sleep:6.7") == "r1"
+
+    def test_disabled_cache_no_hit(self):
+        cache = SemanticCache(enabled=False)
+        cache.set("p", "r")
+        assert cache.get("p") is None
+
+    def test_clear(self):
+        cache = SemanticCache()
+        cache.set("p", "r")
+        cache.get("p")
+        cache.clear()
+        assert cache.hits == 0
+        assert cache.misses == 0
+        assert cache.get("p") is None
+        assert cache.misses == 1  # clear 后的 get 记为 miss
+
+    def test_stats_hit_rate(self):
+        cache = SemanticCache()
+        cache.set("p", "r")
+        cache.get("p")
+        cache.get("q")
+        stats = cache.get_stats()
+        assert stats["hits"] == 1
+        assert stats["misses"] == 1
+        assert stats["hit_rate"] == 0.5
+        assert stats["enabled"] is True
+
+    def test_update_existing_entry(self):
+        cache = SemanticCache()
+        cache.set("p", "old")
+        cache.set("p", "new")
+        assert cache.get("p") == "new"
+        assert cache.hits == 1  # 更新后命中 1 次
+
+    def test_lru_order_after_get(self):
+        cache = SemanticCache(max_entries=2)
+        cache.set("a", "1")
+        cache.set("b", "2")
+        cache.get("a")  # a 变为最近使用
+        cache.set("c", "3")  # 应淘汰 b
+        assert cache.get("a") == "1"
+        assert cache.get("b") is None
+        assert cache.get("c") == "3"
