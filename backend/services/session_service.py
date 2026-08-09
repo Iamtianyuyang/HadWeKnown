@@ -185,15 +185,21 @@ class SessionService:
 
         return metadata if metadata else {}
 
+    # 已知产物目录白名单：load 时只清理这些，避免误删未知目录
+    KNOWN_OUTPUT_DIRS = frozenset({
+        "timeline_a", "timeline_b", "snapshots", "replay", "sessions",
+        "memory", "figures", "checkpoints",
+    })
+
     def load(self, session_id: str) -> bool:
         session_dir = self._get_sessions_dir() / session_id
         if not session_dir.exists():
             return False
 
         for item in self.output_dir.iterdir():
-            if item.is_file():
+            if item.is_file() and item.suffix in {".json", ".md", ".png", ".html"}:
                 item.unlink()
-            elif item.is_dir() and item.name != "sessions":
+            elif item.is_dir() and item.name in self.KNOWN_OUTPUT_DIRS and item.name != "sessions":
                 shutil.rmtree(item, ignore_errors=True)
 
         for item in session_dir.iterdir():

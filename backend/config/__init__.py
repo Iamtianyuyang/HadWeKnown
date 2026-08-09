@@ -1,1 +1,1 @@
-"""配置模块 — Pydantic 验证的配置系统"""
+配置统一由 v1/config/simulation.yaml 管理；providers.yaml 为前端参考文档

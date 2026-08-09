@@ -183,6 +183,10 @@ class RateLimiter:
                 if now - start_time >= timeout:
                     return False
 
+                # refill_rate <= 0 时令牌永不补充，避免除零
+                if self._refill_rate <= 0:
+                    return False
+
                 # 计算需要等待的时间
                 wait_time = (tokens - self._tokens) / self._refill_rate
                 wait_time = min(wait_time, 0.1)  # 最多等待 0.1 秒再检查

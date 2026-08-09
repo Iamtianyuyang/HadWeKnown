@@ -1,0 +1,125 @@
+{
+  "scenario_id": "startup",
+  "scenario_name": "创业冲刺",
+  "scenario_category": "startup",
+  "time": {
+    "total_days": 365,
+    "start_date": "2024-01-01",
+    "holiday_starts": [],
+    "rest_cycle_days": 7
+  },
+  "subjects": [
+    {
+      "name": "technical_skill",
+      "display_name": "技术能力",
+      "max_score": 100.0,
+      "growth_rate": 0.9,
+      "matthew_effect": 0.6
+    },
+    {
+      "name": "communication",
+      "display_name": "沟通能力",
+      "max_score": 100.0,
+      "growth_rate": 0.7,
+      "matthew_effect": 0.4
+    },
+    {
+      "name": "leadership",
+      "display_name": "领导力",
+      "max_score": 100.0,
+      "growth_rate": 0.6,
+      "matthew_effect": 0.5
+    },
+    {
+      "name": "fundraising",
+      "display_name": "融资能力",
+      "max_score": 100.0,
+      "growth_rate": 0.5,
+      "matthew_effect": 0.3
+    },
+    {
+      "name": "product_vision",
+      "display_name": "产品洞察",
+      "max_score": 100.0,
+      "growth_rate": 0.8,
+      "matthew_effect": 0.5
+    }
+  ],
+  "milestones": {
+    "schedule": {
+      "30": "天使轮pitch",
+      "90": "Q1 review",
+      "180": "产品上线",
+      "270": "B轮pitch",
+      "365": "A轮close"
+    },
+    "importance_table": {
+      "天使轮pitch": 0.8,
+      "Q1 review": 1.0,
+      "产品上线": 1.2,
+      "B轮pitch": 1.1,
+      "A轮close": 0.3
+    },
+    "final_milestone_label": "A轮close",
+    "final_score_bonus": {
+      "anxiety_scale": 0.75,
+      "noise_scale": 0.7,
+      "drive_bonus": 3.0,
+      "base_bonus": 8.0
+    }
+  },
+  "narrative": {
+    "day_narrative_format": "创业第{day}天",
+    "days_until_label": "距离A轮还有{N}天",
+    "days_until_target": "A轮",
+    "exam_context_keywords": [
+      "天使轮",
+      "Q1",
+      "产品上线",
+      "B轮",
+      "A轮"
+    ],
+    "peer_dialogue_pool": {
+      "similar": [
+        "嘿，今天的会开了多久？",
+        "你这个迭代推进得怎么样了？",
+        "融资 BP 改完了吗？"
+      ]
+    },
+    "event_pool": {
+      "campus_life": [
+        "【团队】有人加班到很晚。",
+        "【团队】产品评审会推迟了。"
+      ],
+      "breakdown": [
+        "【崩溃】连续加班让某人崩溃了。"
+      ]
+    }
+  },
+  "memory": {
+    "destination_tiers": [
+      [
+        0.85,
+        "独角兽"
+      ],
+      [
+        0.7,
+        "A轮成功"
+      ],
+      [
+        0.5,
+        "被收购"
+      ],
+      [
+        0.3,
+        "破产清算"
+      ]
+    ],
+    "future_memory_template": "你经历了完整的创业周期，最终估值 {score} 分（{destination}）。你最后悔的事：{biggest_regret}。你认为最应该改变的：{key_change}。{turning_points}。{rewind_context}，你带着这段记忆重新出发。"
+  },
+  "peer_interaction_probability": 0.15,
+  "fallback_subjects": [
+    "technical_skill",
+    "communication"
+  ]
+}
