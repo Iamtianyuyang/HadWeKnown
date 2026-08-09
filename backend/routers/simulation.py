@@ -117,7 +117,7 @@ async def stop():
 
 @router.post("/reset")
 async def reset():
-    return simulation_service.reset()
+    return await simulation_service.reset()
 
 
 @router.post("/speed")

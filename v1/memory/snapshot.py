@@ -62,10 +62,12 @@ async def save_snapshot(agents: list[Any], tag: str, base_dir: str | Path = "v1/
                     ],
                 },
             }
+        rm = getattr(agent, "relationship_manager", None)
         snapshot[agent.id] = {
             "profile": agent.profile,
             "data_pool": dict(agent.custom_data_pool),
             "memory": memory_data,
+            "relationship_manager": rm.to_dict() if rm is not None else None,
         }
 
     base_path = Path(base_dir)
@@ -81,6 +83,13 @@ async def load_snapshot(path: str | Path, agents: list[Any]) -> None:
         data = payload[agent.id]
         agent.custom_data_pool.clear()
         agent.custom_data_pool.update(data["data_pool"])
+        # 恢复关系系统状态（A 线 rewind 点的关系网络；无则清空）
+        rm_data = data.get("relationship_manager")
+        if rm_data is not None:
+            from v1.simulation.relationship import RelationshipManager
+            agent.relationship_manager = RelationshipManager.from_dict(rm_data)
+        else:
+            agent.relationship_manager = None
         await agent.memory.clear()
         mem_data = data.get("memory", [])
         if isinstance(mem_data, dict) and mem_data.get("type") == "episodic":

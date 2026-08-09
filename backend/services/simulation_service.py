@@ -807,11 +807,13 @@ class SimulationService:
             EventBus,
             TIMELINE_COMPLETED,
         )
+        from v1.scenarios.config import ScenarioConfig
         from v1.simulation.random_events import RandomEventPool
 
         cfg = _load_simulation_config(self.config_dir)
+        scfg = ScenarioConfig.build_default()
         env = HighSchoolEnvironment(
-            total_days=max(365, end_day + 1),
+            total_days=max(scfg.time.total_days, end_day + 1),
             start_date=self.runtime.start_date,
             rng_seed=self.runtime.rng_seed,
             environment_tuning=cfg.get("environment_tuning", {}) or {},
@@ -1088,6 +1090,15 @@ class SimulationService:
             request_interval_seconds=request_interval_seconds,
             rng_seed=rng_seed,
         )
+        # 显式提示 rewind_day 被 clamp（_resolve_run_params 会静默修正到 [start, end]）
+        if rewind_day is not None and self.runtime.rewind_day != int(rewind_day):
+            return {
+                "message": (
+                    f"rewind_day={int(rewind_day)} 超出模拟范围 "
+                    f"[{self.runtime.start_day}, {self.runtime.end_day}]，"
+                    f"已修正为 {self.runtime.rewind_day}；如需回溯请调整 end_day"
+                )
+            }
         cfg = _load_simulation_config(self.config_dir)
         self.agents = self._build_agents(cfg, self.runtime.rng_seed)
         self.llm_max_concurrency = self._resolve_llm_concurrency(cfg)
@@ -1161,6 +1172,17 @@ class SimulationService:
             return {"message": "当前仍在运行，无法回溯"}
         if not self.agents or self.runtime is None:
             return {"message": "请先运行 Timeline A"}
+        if self.sim_state.get("status") != "done_a":
+            return {
+                "message": f"Timeline A 未完成（当前状态: {self.sim_state.get('status')}），无法回溯"
+            }
+        if self.rewind_snapshot_path is None:
+            return {
+                "message": (
+                    f"A 线未在回溯点 day {self.runtime.rewind_day} 保存快照"
+                    f"（end_day={self.runtime.end_day} 需 >= rewind_day），无法回溯"
+                )
+            }
 
         self.pause_flag = False
         self.in_progress_day_update = None
@@ -1250,7 +1272,15 @@ class SimulationService:
         self.in_progress_day_update = None
         return result
 
-    def reset(self) -> dict[str, str]:
+    async def reset(self) -> dict[str, str]:
+        """停止并重置所有状态（运行中先取消任务并等待其结束，避免竞态）。"""
+        if self.task and not self.task.done():
+            self.controller.stop()
+            try:
+                await self.task
+            except (asyncio.CancelledError, Exception):
+                pass
+
         def _extra_reset():
             self.latest_day_update = None
             self.in_progress_day_update = None
@@ -1262,6 +1292,8 @@ class SimulationService:
                     path.unlink()
             except Exception:
                 pass
+            self.results_store = {"A": {}, "B": {}}
+            self.timeline_payloads = {}
             self.logs = []
             self.log_seq = 0
             self._last_llm_call_count = 0

@@ -67,6 +67,7 @@ def _snapshot_agent_runtime(agent: Any) -> dict[str, Any]:
         "custom_data_pool": copy.deepcopy(agent.custom_data_pool),
         "subject_manager": copy.deepcopy(getattr(agent, "subject_manager", None)),
         "memory": copy.deepcopy(getattr(agent, "memory", None)),
+        "relationship_manager": copy.deepcopy(getattr(agent, "relationship_manager", None)),
     }
 
 
@@ -77,6 +78,8 @@ def _restore_agent_runtime(agent: Any, snapshot: dict[str, Any]) -> None:
         agent.subject_manager = copy.deepcopy(snapshot["subject_manager"])
     if "memory" in snapshot:
         agent.memory = copy.deepcopy(snapshot["memory"])
+    if "relationship_manager" in snapshot:
+        agent.relationship_manager = copy.deepcopy(snapshot["relationship_manager"])
 
 
 def _entertainment_activity(decision: str) -> str:
@@ -171,7 +174,10 @@ class SimulationEngine:
             random.seed(self.rng_seed)
 
         # 关系系统（可选启用：初始化关系网并注入 agent）
-        if enable_relationships:
+        # 若 agent 已有关联管理器（如 B 线从 A 线快照恢复），保留不重置
+        if enable_relationships and not any(
+            getattr(a, "relationship_manager", None) is not None for a in agents
+        ):
             from v1.simulation.relationship import initialize_relationships
             managers = initialize_relationships(agents, rng_seed=self.rng_seed)
             for agent in agents:

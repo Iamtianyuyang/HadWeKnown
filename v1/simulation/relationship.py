@@ -255,6 +255,7 @@ class RelationshipManager:
         """序列化为字典"""
         return {
             "agent_id": self.agent_id,
+            "agent_name": self.agent_name,
             "relationships": {
                 other_id: {
                     "agent_id": rel.agent_id,
@@ -272,7 +273,7 @@ class RelationshipManager:
         """从字典反序列化"""
         manager = cls(
             agent_id=data["agent_id"],
-            agent_name="",  # 会在后面设置
+            agent_name=data.get("agent_name", ""),
             rng_seed=rng_seed,
         )
         for other_id, rel_data in data.get("relationships", {}).items():

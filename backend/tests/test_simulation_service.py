@@ -515,15 +515,20 @@ class TestRunFlow:
         # 任务结束后再次 stop
         assert svc.stop()["message"] == "当前没有运行中的模拟"
 
-    def test_reset(self, make_service):
+    @pytest.mark.asyncio
+    async def test_reset(self, make_service):
         svc = make_service()
         svc.latest_day_update = {"day": 1}
         svc.day_events_index = {"A": [{"day": 1}]}
         svc.teacher_interactions = {"A": [{"x": 1}]}
-        result = svc.reset()
+        svc.results_store = {"A": {"agent_001": [{"day": 1}]}}
+        svc.timeline_payloads = {"A": {"daily": []}}
+        result = await svc.reset()
         assert result["message"] == "已重置"
         assert svc.sim_state["status"] == "idle"
         assert svc.sim_state["timeline"] == "A"
+        assert svc.results_store == {"A": {}, "B": {}}  # P8: 重置后内存数据清空
+        assert svc.timeline_payloads == {}
         assert svc.sim_state["current_day"] == 0
         assert svc.latest_day_update is None
         assert svc.day_events_index == {"A": [], "B": []}
