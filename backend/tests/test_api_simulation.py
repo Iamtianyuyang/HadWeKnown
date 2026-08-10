@@ -263,6 +263,8 @@ class TestSessionsAPI:
         session = resp.json()
         assert session["has_timeline_a"] is True
         assert session["timeline_a_days"] == [0, 1]
+        # 只复制本次运行产生的时间线：旧残留 timeline_b 不得进入会话
+        assert session["has_timeline_b"] is False
 
         # 会话回放天数
         resp = client.get(f"/simulation/sessions/{session['id']}/replay/A/days")

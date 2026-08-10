@@ -2,13 +2,28 @@ import axios from 'axios'
 
 const getBaseURL = () => {
   const host = import.meta.env.VITE_API_HOST || `${window.location.hostname}:8000`
-  return `http://${host}`
+  // https 页面必须用 https 调 API，否则被浏览器混合内容拦截
+  const proto = window.location.protocol === 'https:' ? 'https' : 'http'
+  return `${proto}://${host}`
 }
 
 export const api = axios.create({
   baseURL: getBaseURL(),
   timeout: 30000,
 })
+
+// F7: 统一错误处理 — 派发全局事件供 UI 提示（App 监听显示 Snackbar）
+api.interceptors.response.use(
+  (res) => res,
+  (error) => {
+    const detail = error.response?.data?.detail || error.response?.data?.message
+    const msg = detail || error.message || '请求失败'
+    if (error.code !== 'ECONNABORTED' || msg) {
+      window.dispatchEvent(new CustomEvent('api-error', { detail: msg }))
+    }
+    return Promise.reject(error)
+  }
+)
 
 export const simulationApi = {
   getStatus: () => api.get('/simulation/status'),
@@ -27,7 +42,10 @@ export const simulationApi = {
   saveConfig: (payload) => api.post('/simulation/config', payload),
   setSpeed: (speed) => api.post('/simulation/speed', { speed }),
   reset: () => api.post('/simulation/reset'),
+  stepOnce: () => api.post('/simulation/step-once'),
   getSessions: () => api.get('/simulation/sessions'),
+  getSession: (sessionId) => api.get(`/simulation/sessions/${sessionId}`),
+  loadSession: (sessionId) => api.post(`/simulation/sessions/${sessionId}/load`),
   deleteSession: (sessionId) => api.delete(`/simulation/sessions/${sessionId}`),
   saveCurrentSession: (name) => api.post('/simulation/sessions/save-current', { name }),
   createSession: (name, description) => api.post('/simulation/sessions', { name, description }),

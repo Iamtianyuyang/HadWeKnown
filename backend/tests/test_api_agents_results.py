@@ -42,6 +42,35 @@ class TestAgentsAPI:
         resp = client.get("/agents/nonexistent")
         assert resp.status_code == 404
 
+    def test_list_agents_timeline_param(self, api_client):
+        """list_agents 支持 ?timeline=A|B（从 replay 恢复真实状态）。"""
+        import json as _json
+
+        client, svc = api_client
+        svc.replay_days = {"A": [1], "B": []}
+        replay_dir = svc.output_dir / "timeline_a" / "replay"
+        replay_dir.mkdir(parents=True, exist_ok=True)
+        (replay_dir / "day_001.json").write_text(
+            _json.dumps({
+                "timeline": "A", "day": 1,
+                "live_update": {"day": 1, "timeline": "A", "agents": [
+                    {"id": "agent_001", "name": "学生甲", "score": 500.0, "mood": 0.6},
+                    {"id": "agent_002", "name": "学生乙", "score": 480.0, "mood": 0.5},
+                ]},
+            }, ensure_ascii=False), encoding="utf-8"
+        )
+        resp = client.get("/agents", params={"timeline": "A"})
+        assert resp.status_code == 200
+        assert len(resp.json()) == 2
+        assert resp.json()[0]["name"] == "学生甲"
+        # 无数据的线 -> 空列表
+        resp = client.get("/agents", params={"timeline": "B"})
+        assert resp.status_code == 200
+        assert resp.json() == []
+        # current 回退 roster
+        resp = client.get("/agents")
+        assert resp.status_code == 200
+
     def test_get_agent_timeline_param(self, api_client):
         """指定时间线读取 agent（从该线最后一天 replay live_update）。"""
         client, svc = api_client

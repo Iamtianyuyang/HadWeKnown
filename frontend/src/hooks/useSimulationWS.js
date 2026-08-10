@@ -46,7 +46,12 @@ export function useSimulationWS() {
         }, 5000)
       }
       ws.onmessage = (e) => {
-        const payload = JSON.parse(e.data)
+        let payload
+        try {
+          payload = JSON.parse(e.data)
+        } catch {
+          return // 忽略非 JSON 帧（ping 响应/异常帧）
+        }
         setDayData(payload)
         if (payload?.day_summary) setDaySummary(payload.day_summary)
         if (Array.isArray(payload?.events)) {
@@ -65,13 +70,24 @@ export function useSimulationWS() {
         const timeline = String(payload?.timeline || 'A').toUpperCase()
         const day = Number(payload?.day)
         if (!Number.isNaN(day)) {
-          setDayCache((prev) => ({
-            ...prev,
-            [timeline]: {
-              ...(prev[timeline] || {}),
-              [day]: payload,
-            },
-          }))
+          setDayCache((prev) => {
+            const next = {
+              ...prev,
+              [timeline]: {
+                ...(prev[timeline] || {}),
+                [day]: payload,
+              },
+            }
+            // 每线仅保留最近 60 天，避免全量 payload 无限膨胀
+            const days = Object.keys(next[timeline]).map(Number).sort((a, b) => b - a)
+            if (days.length > 60) {
+              const drop = new Set(days.slice(60))
+              next[timeline] = Object.fromEntries(
+                Object.entries(next[timeline]).filter(([k]) => !drop.has(Number(k)))
+              )
+            }
+            return next
+          })
         }
       }
       ws.onclose = () => {

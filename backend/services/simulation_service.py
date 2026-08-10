@@ -245,7 +245,30 @@ class SimulationService:
         files = sorted(agents_dir.glob("agent_*.yaml"))
         return [yaml.safe_load(f.read_text(encoding="utf-8")) for f in files]
 
-    def list_agent_states(self) -> list[dict[str, Any]]:
+    def _agent_states_from_timeline(self, key: str) -> list[dict[str, Any]] | None:
+        """从指定时间线最后一天的 replay live_update 恢复 agent 状态。"""
+        days = self.replay_days.get(key, []) or self.list_replay_days(key)
+        if not days:
+            return None
+        payload = self.get_replay_day(key, max(days))
+        if not payload:
+            return None
+        update = payload.get("live_update") or {}
+        agents = update.get("agents", [])
+        return agents if agents else None
+
+    def list_agent_states(self, timeline: str = "current") -> list[dict[str, Any]]:
+        """列出学生状态。
+
+        timeline: current(进行中/最新线) / A / B。
+        指定时间线时从该线最后一天的 replay live_update 恢复。
+        """
+        key = str(timeline).upper()
+        if key in ("A", "B"):
+            states = self._agent_states_from_timeline(key)
+            if states is not None:
+                return states
+            return []
         if self.in_progress_day_update is not None:
             return self.in_progress_day_update.get("agents", [])
         if self.latest_day_update is not None:
@@ -269,14 +292,10 @@ class SimulationService:
         key = str(timeline).upper()
         if key not in {"A", "B"}:
             return None
-        days = self.replay_days.get(key, []) or self.list_replay_days(key)
-        if not days:
+        states = self._agent_states_from_timeline(key)
+        if not states:
             return None
-        payload = self.get_replay_day(key, max(days))
-        if not payload:
-            return None
-        update = payload.get("live_update") or {}
-        for agent in update.get("agents", []):
+        for agent in states:
             if agent.get("id") == agent_id:
                 return agent
         return None
@@ -688,15 +707,23 @@ class SimulationService:
         return self.session_service.get(session_id)
 
     def save_current_to_session(self, session_id: str | None = None, name: str | None = None) -> dict[str, Any]:
-        return self.session_service.save_current(session_id=session_id, name=name)
+        # 只保存本次运行实际产生的时间线（timeline_payloads 在 launch 时重置，
+        # 避免旧残留 timeline_b 目录被复制进新会话）
+        timelines = [k.lower() for k in ("A", "B") if self.timeline_payloads.get(k)]
+        return self.session_service.save_current(
+            session_id=session_id, name=name, timelines=timelines
+        )
 
-    def load_session(self, session_id: str) -> bool:
+    async def load_session(self, session_id: str) -> bool:
+        """加载会话并重建运行环境（内存数据 + agents + runtime + rewind 快照），
+        使回放数据接口可用、且可基于 rewind 点继续 Timeline B。"""
         success = self.session_service.load(session_id)
         if success:
-            self._rebuild_memory_from_output()
+            meta = self.session_service.get(session_id)
+            await self._rebuild_memory_from_output(meta)
         return success
 
-    def _rebuild_memory_from_output(self) -> None:
+    async def _rebuild_memory_from_output(self, meta: dict[str, Any] | None = None) -> None:
         """从 output_dir 的 results.json / replay 重建内存数据。
 
         加载会话只恢复文件；此方法重建 results_store / timeline_payloads /
@@ -759,6 +786,33 @@ class SimulationService:
                     "total_days": int(a_payload.get("end_day") or 0),
                     "total_agents": len(self.results_store.get("A", {})),
                 })
+
+        # === 重建运行环境（此前缺失：加载会话后 runtime/agents 为 None，
+        #    导致 rollback 被拒、无法继续 B 线） ===
+        if meta:
+            self.runtime = RuntimeConfig(
+                start_day=int(meta.get("start_day", 0)),
+                end_day=int(meta.get("end_day", 0)),
+                rewind_day=int(meta.get("rewind_day", 0)),
+                start_date=str(meta.get("start_date", "2024-08-01")),
+                request_interval_seconds=0.0,
+                rng_seed=meta.get("rng_seed"),
+            )
+            cfg = _load_simulation_config(self.config_dir)
+            self.agents = self._build_agents(cfg, self.runtime.rng_seed)
+            self.llm_max_concurrency = self._resolve_llm_concurrency(cfg)
+            self.llm_enable_batch, self.llm_batch_size = self._resolve_llm_batch_config(cfg)
+            self.sim_state["total_agents"] = len(self.agents)
+            # rewind 快照路径（按 rewind_day 精确匹配，避免旧残留快照）
+            snap_dir = self.output_dir / "snapshots"
+            expected = snap_dir / f"day_{self.runtime.rewind_day:03d}_rewind.json"
+            self.rewind_snapshot_path = expected if expected.exists() else None
+            # 将 agents 恢复到 rewind 点状态（B 线起点与 A 线回溯点一致）
+            if self.rewind_snapshot_path is not None:
+                try:
+                    await self.snapshot_service.load(self.agents, self.rewind_snapshot_path)
+                except Exception:
+                    pass
 
     def delete_session(self, session_id: str) -> bool:
         return self.session_service.delete(session_id)

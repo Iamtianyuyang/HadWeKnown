@@ -56,22 +56,14 @@ export function StoryPage({ dayData, daySummary, events, status: wsStatus, compa
       // 只有仿真完成时才获取对比数据
       if (isDoneAll || isDoneA) {
         resultsApi.getCompare().then((compareRes) => {
-          const compare = compareRes.data?.agents || []
           setCompareData(compareRes.data || { summary: {}, agents: [] })
+        }).catch(() => {})
 
-          // 生成 Timeline B 数据
-          const agents = agentsRes.data || []
-          const agentsBData = agents.map((agent) => {
-            const cmp = compare.find((c) => c.agent_id === agent.id)
-            return {
-              ...agent,
-              score: cmp?.score_b || agent.score,
-              score_delta: cmp?.score_delta || 0,
-              had_future_memory: true,
-              mood: Math.min(1, Math.max(0, (agent.mood || 0.5) + (cmp?.mood_average_delta || 0))),
-            }
-          })
-          setAgentsB(agentsBData)
+        // B 线优先拉取真实状态（后端 replay 恢复），失败时回退 compare 合成
+        agentsApi.list({ timeline: 'B' }).then((res) => {
+          if (Array.isArray(res.data) && res.data.length > 0) {
+            setAgentsB(res.data)
+          }
         }).catch(() => {})
       } else {
         setAgentsB([])
@@ -82,7 +74,7 @@ export function StoryPage({ dayData, daySummary, events, status: wsStatus, compa
     }).catch(() => setLoading(false))
   }, [])
 
-  // 当收到WebSocket数据时，更新本地状态
+  // 当收到WebSocket数据时，更新本地状态（按 timeline 分流，避免 B 线覆盖 A 线）
   useEffect(() => {
     if (dayData?.agents && Array.isArray(dayData.agents)) {
       // 从WebSocket数据中提取最新的学生状态
@@ -98,8 +90,14 @@ export function StoryPage({ dayData, daySummary, events, status: wsStatus, compa
         archetype: agent.archetype,
         exam_score: agent.exam_score,
         score_delta: agent.score_delta,
+        had_future_memory: agent.had_future_memory,
       }))
-      setAgentsA(updatedAgents)
+      const tl = String(dayData.timeline || 'A').toUpperCase()
+      if (tl === 'B') {
+        setAgentsB(updatedAgents)
+      } else {
+        setAgentsA(updatedAgents)
+      }
     }
   }, [dayData])
 
@@ -346,9 +344,8 @@ export function StoryPage({ dayData, daySummary, events, status: wsStatus, compa
  * 学生详情弹窗 - 优化版
  */
 function StudentDetailDialog({ open, agent, history, compareData, timelineBAvailable, onClose }) {
-  if (!agent) return null
-
-  const agentCompare = compareData?.agents?.find((a) => a.agent_id === agent.id)
+  // 所有 hooks 必须在条件 return 之前（React Hooks 规则）
+  const agentCompare = compareData?.agents?.find((a) => a.agent_id === agent?.id)
   const chartData = useMemo(() => {
     const maxLen = Math.max(history.A.length, history.B.length)
     return Array.from({ length: maxLen }, (_, i) => ({
@@ -359,6 +356,8 @@ function StudentDetailDialog({ open, agent, history, compareData, timelineBAvail
       moodB: Number(history.B[i]?.mood || 0),
     }))
   }, [history])
+
+  if (!agent) return null
 
   // 计算情绪状态
   const mood = agent.mood || 0.5

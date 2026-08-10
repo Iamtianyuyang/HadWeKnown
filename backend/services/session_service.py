@@ -136,7 +136,21 @@ class SessionService:
         )
         return metadata
 
-    def save_current(self, session_id: str | None = None, name: str | None = None) -> dict[str, Any]:
+    def save_current(
+        self,
+        session_id: str | None = None,
+        name: str | None = None,
+        timelines: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """保存当前运行到会话。
+
+        Args:
+            timelines: 要保存的时间线（"a"/"b"）。None 时由调用方
+                提供（service 默认传本次运行实际产生的时间线，
+                避免旧残留目录被复制进新会话）。
+        """
+        if timelines is None:
+            timelines = ["a", "b"]
         if session_id is None:
             metadata = self.create(name=name)
             session_id = metadata["id"]
@@ -148,7 +162,7 @@ class SessionService:
 
         session_dir = self._get_sessions_dir() / session_id
 
-        for timeline in ("a", "b"):
+        for timeline in timelines:
             src = self.output_dir / f"timeline_{timeline}"
             if src.exists():
                 dst = session_dir / f"timeline_{timeline}"

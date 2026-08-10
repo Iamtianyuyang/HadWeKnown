@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { Box } from '@mui/material'
+import { Alert, Box, Snackbar } from '@mui/material'
 
 import { resultsApi, simulationApi } from '../api/client'
 import { LogPanel } from '../components/LogPanel'
@@ -15,6 +15,7 @@ import { StoryPage } from './StoryPage'
 export function App() {
   const { mode, toggleMode } = useMode()
   const [page, setPage] = useState('story')
+  const [apiError, setApiError] = useState(null)
   const [themeMode, setThemeMode] = useState(getMode())
   const [logPanelOpen, setLogPanelOpen] = useState(false)
 
@@ -42,6 +43,15 @@ export function App() {
   const refreshStatus = () => simulationApi.getStatus().then((r) => setStatus(r.data))
   const refreshCompare = () => resultsApi.getCompare().then((r) => setCompareData(r.data))
 
+  // 全局 API 错误提示（由 axios 拦截器派发）
+  useEffect(() => {
+    const onApiError = (e) => {
+      setApiError(e.detail || '请求失败')
+    }
+    window.addEventListener('api-error', onApiError)
+    return () => window.removeEventListener('api-error', onApiError)
+  }, [])
+
   useEffect(() => {
     refreshStatus()
     refreshCompare()
@@ -63,20 +73,9 @@ export function App() {
     return () => clearInterval(timer)
   }, [])
 
-  // Auto-save when simulation completes
-  const didAutoSaveRef = useRef(false)
-  useEffect(() => {
-    if (status?.status === 'done' && !didAutoSaveRef.current) {
-      didAutoSaveRef.current = true
-      simulationApi.saveCurrentSession(`auto_${new Date().toISOString().slice(0, 16).replace('T', '_')}`)
-        .then(() => console.log('auto-saved')).catch(() => {})
-    }
-    if (status?.status !== 'done') {
-      didAutoSaveRef.current = false
-    }
-  }, [status?.status])
-
   // Auto-run Timeline B after A completes
+  // （自动保存会话由后端负责：auto_run_/auto_complete_ 前缀并限量修剪，
+  //   此前前端也保存 auto_ 前缀导致每次流程 2-3 个重复会话）
   const didAutoRollbackRef = useRef(false)
   useEffect(() => {
     if (status?.status === 'done_a' && autoRunB && !didAutoRollbackRef.current) {
@@ -101,6 +100,16 @@ export function App() {
     rng_seed: settings.rng_seed === '' ? undefined : Number(settings.rng_seed),
   }).then(refreshStatus)
 
+  const runStepOnce = () => simulationApi.stepOnce().then(refreshStatus)
+  const runLoadSession = (session) => {
+    if (!session?.id) return
+    simulationApi.loadSession(session.id)
+      .then(() => {
+        refreshStatus()
+        refreshCompare()
+      })
+      .catch(() => {})
+  }
   const runPause = () => simulationApi.pause().then(refreshStatus)
   const runResume = () => simulationApi.resume().then(refreshStatus)
   const runStop = () => simulationApi.stop().then(refreshStatus)
@@ -152,7 +161,9 @@ export function App() {
         onStart={runStart}
         onPause={runPause}
         onResume={runResume}
+        onStepOnce={runStepOnce}
         onStop={runStop}
+        onLoadSession={runLoadSession}
         onRollback={runRollback}
         onSnapshot={runSnapshot}
         onReset={runReset}
@@ -166,6 +177,16 @@ export function App() {
       />
       {currentView}
       <LogPanel open={logPanelOpen} onClose={() => setLogPanelOpen(false)} />
+      <Snackbar
+        open={Boolean(apiError)}
+        autoHideDuration={4000}
+        onClose={() => setApiError(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert severity="error" variant="filled" onClose={() => setApiError(null)}>
+          {apiError}
+        </Alert>
+      </Snackbar>
     </Box>
   )
 }

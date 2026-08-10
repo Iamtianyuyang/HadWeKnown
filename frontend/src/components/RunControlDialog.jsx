@@ -5,7 +5,7 @@ import {
   FormControl, IconButton, InputLabel, MenuItem, Select,
   Tab, Tabs, TextField, Typography,
 } from '@mui/material'
-import { X, Play, Pause, Stop, ArrowCounterClockwise, Camera, Gear, BookOpen, Users, FolderOpen, Download, Chats } from '@phosphor-icons/react'
+import { X, Play, Pause, Stop, ArrowCounterClockwise, Camera, Gear, BookOpen, Users, FolderOpen, Download, Chats, CaretRight } from '@phosphor-icons/react'
 
 import { simulationApi, scenariosApi, resultsApi } from '../api/client'
 import { ScenarioDetailDialog } from './ScenarioDetailDialog'
@@ -23,7 +23,7 @@ import { TeacherInteractionPanel } from './TeacherInteractionPanel'
  */
 export function RunControlDialog({
   open, onClose, status, settings, onSettingsChange, onSaveSettings,
-  onStart, onPause, onResume, onStop, onRollback, onSnapshot, onReset,
+  onStart, onPause, onResume, onStepOnce, onStop, onRollback, onSnapshot, onReset,
   speed, onSpeedChange, onSave, llmStatus,
   autoRunB, onToggleAutoRunB, onLoadSession,
 }) {
@@ -467,6 +467,12 @@ export function RunControlDialog({
                 label="暂停"
                 disabled={!isRunning}
                 onClick={onPause}
+              />
+              <ControlButton
+                icon={<CaretRight size={18} />}
+                label="单步"
+                disabled={!isPaused}
+                onClick={onStepOnce}
               />
               <ControlButton
                 icon={<Stop size={18} />}

@@ -10,8 +10,9 @@ router = APIRouter()
 
 
 @router.get("/")
-async def list_agents(fields: Optional[str] = Query(None)):
-    return simulation_service._filter_fields(simulation_service.list_agent_states(), fields)
+async def list_agents(fields: Optional[str] = Query(None), timeline: str = Query("current")):
+    """列出学生状态；timeline: current(进行中/最新) / A / B（从 replay 恢复）。"""
+    return simulation_service._filter_fields(simulation_service.list_agent_states(timeline), fields)
 
 
 @router.get("/roster")

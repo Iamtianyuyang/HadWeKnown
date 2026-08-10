@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { Box, Chip, IconButton, Tooltip, Typography } from '@mui/material'
+import { Box, Button, Chip, IconButton, Tooltip, Typography } from '@mui/material'
 import { Eye, EyeClosed, ChartLine, TrendUp, Brain, Moon, BookOpen, Users, ArrowsLeftRight } from '@phosphor-icons/react'
 import {
   LineChart, Line, BarChart, Bar, AreaChart, Area, PieChart, Pie, Cell,
@@ -40,7 +40,7 @@ export function AnalyticsPage() {
   const [causalData, setCausalData] = useState({ summary: {}, chains: [] })
   const [groupData, setGroupData] = useState({ groups: [], tier_a: [], tier_b: [] })
   const [keyEventsData, setKeyEventsData] = useState({ events: [], total_count: 0, event_type_counts: {} })
-  const [heatmapData, setHeatmapData] = useState({ students: [], metric: 'score' })
+  const [heatmapData, setHeatmapData] = useState({ agents: [], metric: 'score', timeline: 'A' })
   const [sankeyData, setSankeyData] = useState({ nodes: [], links: [] })
   const [relationshipData, setRelationshipData] = useState({ students: [], relationships: [] })
   const [loading, setLoading] = useState(true)
@@ -48,7 +48,9 @@ export function AnalyticsPage() {
     'scoreDist', 'moodAnxiety', 'abCompare', 'abDelta', 'subjects', 'trend', 'tierFlow', 'timelineTrend', 'heatmap', 'sankey', 'relationships',
   ]))
 
-  useEffect(() => {
+  const [refreshKey, setRefreshKey] = useState(0)
+
+  const loadAll = useCallback(() => {
     setLoading(true)
     Promise.all([
       agentsApi.list(),
@@ -66,12 +68,12 @@ export function AnalyticsPage() {
       setCausalData(causalRes.data || { summary: {}, chains: [] })
       setGroupData(groupRes.data || { groups: [], tier_a: [], tier_b: [] })
       setKeyEventsData(eventsRes.data || { events: [], total_count: 0, event_type_counts: {} })
-      setHeatmapData(heatmapRes.data || { students: [], metric: 'score' })
+      setHeatmapData(heatmapRes.data || { agents: [], metric: 'score', timeline: 'A' })
       setSankeyData(sankeyRes.data || { nodes: [], links: [] })
       setRelationshipData(relationshipsRes.data || { students: [], relationships: [] })
 
-      // 获取最近 30 天的趋势数据
-      const days = (replayDaysRes.data?.days || []).slice(-30)
+      // 获取最近 14 天的趋势数据（按需限制，避免 60+ 并发请求）
+      const days = (replayDaysRes.data?.days || []).slice(-14)
       if (days.length > 0) {
         const fetchDay = (timeline, day) =>
           resultsApi.getReplayDay(timeline, day).then(r => r.data).catch(() => null)
@@ -87,7 +89,11 @@ export function AnalyticsPage() {
 
       setLoading(false)
     }).catch(() => setLoading(false))
-  }, [])
+  }, [refreshKey])
+
+  useEffect(() => {
+    loadAll()
+  }, [loadAll])
 
   const toggleChart = (key) => {
     setVisibleCharts((prev) => {
@@ -261,9 +267,20 @@ export function AnalyticsPage() {
         px: 3, py: 1.5,
       }}>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', maxWidth: 1400, mx: 'auto' }}>
-          <Typography variant="h6" sx={{ fontWeight: 700, color: 'var(--color-text)' }}>
-            数据分析
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+            <Typography variant="h6" sx={{ fontWeight: 700, color: 'var(--color-text)' }}>
+              数据分析
+            </Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => setRefreshKey((k) => k + 1)}
+              disabled={loading}
+              sx={{ minWidth: 0, px: 1.5, textTransform: 'none' }}
+            >
+              {loading ? '加载中…' : '刷新'}
+            </Button>
+          </Box>
           <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
             {charts.map((c) => (
               <Chip

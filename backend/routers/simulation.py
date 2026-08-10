@@ -168,8 +168,8 @@ async def save_current_to_session(payload: SaveToSessionRequest):
 
 @router.post("/sessions/{session_id}/load")
 async def load_session(session_id: str):
-    """加载回放会话。"""
-    success = simulation_service.load_session(session_id)
+    """加载回放会话（重建内存数据 + 运行环境）。"""
+    success = await simulation_service.load_session(session_id)
     if not success:
         raise HTTPException(status_code=404, detail="session not found")
     return {"message": "session loaded", "session_id": session_id}
