@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  extractNarrative,
   formatDelta,
   formatHours,
   formatMood,
@@ -53,6 +54,27 @@ describe('getTierLabel', () => {
     expect(getTierLabel(380, 750)).toBe('C')   // 50.7% >= 0.50
     expect(getTierLabel(300, 750)).toBe('D')   // 40% >= 0.35
     expect(getTierLabel(250, 750)).toBe('F')   // 33% < 0.35
+  })
+})
+
+describe('extractNarrative', () => {
+  it('extracts narrative from Decision JSON string', () => {
+    const json = JSON.stringify({
+      narrative: '我是陈明，复盘错题。',
+      primary_action: { type: 'study', method: 'review_errors' },
+    })
+    expect(extractNarrative(json)).toBe('我是陈明，复盘错题。')
+  })
+
+  it('returns raw text for plain strings', () => {
+    expect(extractNarrative('今天按计划学习')).toBe('今天按计划学习')
+    expect(extractNarrative('')).toBe('')
+    expect(extractNarrative(null)).toBe('')
+  })
+
+  it('handles object input and broken JSON', () => {
+    expect(extractNarrative({ narrative: '对象叙事' })).toBe('对象叙事')
+    expect(extractNarrative('{"broken": ')).toBe('{"broken":')
   })
 })
 

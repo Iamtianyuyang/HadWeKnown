@@ -5,7 +5,7 @@ import { TrendUp, TrendDown, Minus, Brain, Moon, BookOpen, Bed, Clock } from '@p
 import { AreaChart, Area, ResponsiveContainer } from 'recharts'
 
 import { agentsApi } from '../api/client'
-import { formatScore, getMoodColor } from '../utils/format'
+import { extractNarrative, formatScore, getMoodColor } from '../utils/format'
 
 /**
  * 每日故事卡片
@@ -22,6 +22,7 @@ export const DayStoryCard = forwardRef(function DayStoryCard(
   ref
 ) {
   const { agent, moodTag, scoreDelta, decision, day, timeline } = card
+  const narrative = extractNarrative(decision)
   const [history, setHistory] = useState([])
 
   const mood = agent.mood || 0.5
@@ -142,7 +143,7 @@ export const DayStoryCard = forwardRef(function DayStoryCard(
           WebkitBoxOrient: 'vertical',
           overflow: 'hidden',
         }}>
-          {decision || '今天没有特别的决策...'}
+          {narrative || '今天没有特别的决策...'}
         </Typography>
       </Box>
 

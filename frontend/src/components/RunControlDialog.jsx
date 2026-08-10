@@ -8,6 +8,7 @@ import {
 import { X, Play, Pause, Stop, ArrowCounterClockwise, Camera, Gear, BookOpen, Users, FolderOpen, Download, Chats, CaretRight } from '@phosphor-icons/react'
 
 import { simulationApi, scenariosApi, resultsApi } from '../api/client'
+import { ProgressBar, StatusBadge } from './ui'
 import { ScenarioDetailDialog } from './ScenarioDetailDialog'
 import { SessionManager } from './SessionManager'
 import { TeacherInteractionPanel } from './TeacherInteractionPanel'
@@ -121,6 +122,7 @@ export function RunControlDialog({
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
           <Gear size={22} weight="bold" style={{ color: 'var(--color-accent)' }} />
           <Typography variant="h6" sx={{ fontWeight: 700 }}>控制台</Typography>
+          <StatusBadge status={status?.status} />
         </Box>
         <IconButton onClick={onClose}><X size={20} /></IconButton>
       </DialogTitle>
@@ -438,19 +440,13 @@ export function RunControlDialog({
                 <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
                   Timeline {status?.timeline || 'A'}
                 </Typography>
-                <Chip
-                  label={isRunning ? '运行中' : isPaused ? '已暂停' : isDoneAll ? '已完成' : isDoneA ? 'A 完成' : '空闲'}
-                  size="small"
-                  sx={{
-                    bgcolor: isRunning ? 'var(--color-success-light)' : isDoneAll ? 'var(--color-info-light)' : 'var(--color-surface-muted)',
-                    color: isRunning ? 'var(--color-success)' : isDoneAll ? 'var(--color-info)' : 'var(--color-text-muted)',
-                    fontWeight: 600,
-                  }}
-                />
+                <StatusBadge status={status?.status} />
               </Box>
-              <Typography variant="caption" sx={{ color: 'var(--color-text-muted)' }}>
-                Day {status?.current_day || 0} / {status?.total_days || 365}
-              </Typography>
+              <ProgressBar
+                current={status?.current_day || 0}
+                total={status?.total_days || 365}
+                timeline={status?.timeline || 'A'}
+              />
             </Box>
 
             {/* 控制按钮 */}

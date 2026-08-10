@@ -12,7 +12,7 @@ import { StudentInteractionCard } from '../components/StudentInteractionCard'
 import { TrendComparisonCard } from '../components/TrendComparisonCard'
 import { ProgressBar, StatusBadge } from '../components/ui'
 import { SkeletonCard } from '../design-system'
-import { formatScore } from '../utils/format'
+import { extractNarrative, formatScore } from '../utils/format'
 
 /**
  * 故事驱动的主页面
@@ -132,13 +132,14 @@ export function StoryPage({ dayData, daySummary, events, status: wsStatus, compa
       const score = agent.score || 0
       const scoreDelta = agent.score_delta || 0
       const decision = agent.last_decision || ''
+      const decisionText = extractNarrative(decision)
 
       // 计算重要性
       let importance = 0.5
       if (Math.abs(scoreDelta) > 10) importance += 0.3
       if (mood < 0.3 || mood > 0.8) importance += 0.2
       if (anxiety > 0.7) importance += 0.2
-      if (decision.includes('崩溃') || decision.includes('突破')) importance += 0.3
+      if (decisionText.includes('崩溃') || decisionText.includes('突破')) importance += 0.3
       if (agent.exam_score) importance += 0.2
       if (agent.had_future_memory) importance += 0.15  // 有未来记忆的更重要
 
