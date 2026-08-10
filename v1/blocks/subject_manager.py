@@ -163,7 +163,9 @@ class SubjectManager:
             return max(0.1, min(1.2, base * 0.7))
         if primary.subject == subject:
             return max(0.1, min(1.2, base))
-        return max(0.1, min(1.2, base * 0.2))
+        # 溢出效应: 学数学对英语也有 45% 效率(轮换科目时每科平均 mf ~0.47;
+        # 此前 0.2 使轮换学习者每科实际效率仅 0.29,均衡发展被惩罚)
+        return max(0.1, min(1.2, base * 0.45))
 
     def daily_update(
         self,
@@ -251,8 +253,9 @@ class SubjectManager:
             # 学习时长: 边际递减效应
             effective_hours = study_hours ** 0.85
 
-            # 疲劳惩罚: 高疲劳降低学习效率
-            fatigue_penalty = 1.0 - fatigue * 0.3
+            # 疲劳惩罚: 高疲劳降低学习效率（放宽：0.95 疲劳时效率 ~0.81，
+            # 此前 0.3 系数在疲劳饱和时仅剩 0.715，加剧恶性循环）
+            fatigue_penalty = 1.0 - fatigue * 0.2
 
             # 动机加成: 高动机提升学习效果
             motivation_bonus = 1.0 + (motivation - 0.5) * 0.3

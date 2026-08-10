@@ -54,7 +54,7 @@ class StateInteractionSystem:
                 source="sleep",
                 target="score",
                 condition=lambda s: s.get("sleep", 6.5) < 6.0,
-                effect=lambda s: -2.0 * (6.0 - s["sleep"]),
+                effect=lambda s: -0.6 * (6.0 - s["sleep"]),
                 description="睡眠不足导致学习效率下降"
             ),
             StateInteraction(
@@ -82,7 +82,7 @@ class StateInteractionSystem:
                 source="motivation",
                 target="score",
                 condition=lambda s: s.get("motivation", 0.5) > 0.7,
-                effect=lambda s: 1.0 * (s["motivation"] - 0.7),
+                effect=lambda s: 0.6 * (s["motivation"] - 0.7),
                 description="有动力时学习效率更高"
             ),
             StateInteraction(
@@ -118,7 +118,7 @@ class StateInteractionSystem:
                 source="fatigue",
                 target="score",
                 condition=lambda s: s.get("fatigue", 0.3) > 0.7,
-                effect=lambda s: -1.5 * (s["fatigue"] - 0.7),
+                effect=lambda s: -0.5 * (s["fatigue"] - 0.7),
                 description="过度疲劳学习效率下降"
             ),
         ])

@@ -253,6 +253,161 @@ class BaseLLM:
         }
 
 
+# === 本地决策生成（RuleBasedLLM / MockLLM 共享） ===
+# 状态/性格驱动的多样化动作池：同 prompt 恒同输出（确定性），
+# 但不同状态/性格/场景产生不同的行为分布（此前全部输出 study，测试环境失去行为多样性）。
+
+# 动作条目: (action_type, subject, method, intensity, weight, narrative_suffix, future_ref)
+_STUDY_SUBJECTS = ("math", "english", "chinese", "physics", "chemistry", "biology")
+
+_BASE_ACTIONS = [
+    ("study", None, "free_study", 0.65, 16, "按计划完成今天的学习任务", False),
+    ("study", "math", "drill_practice", 0.70, 12, "做一套数学限时训练", False),
+    ("study", "math", "review_errors", 0.70, 10, "复盘数学错题，整理同类题型", False),
+    ("study", "english", "review_notes", 0.60, 8, "整理英语笔记，过一遍语法", False),
+    ("study", "physics", "targeted_practice", 0.70, 7, "针对物理薄弱点做专项练习", False),
+    ("study", "chemistry", "ask_teacher", 0.65, 5, "找老师问化学推断题的思路", False),
+    ("study", "chinese", "summarize", 0.60, 5, "总结语文阅读的答题套路", False),
+    ("study", "biology", "review_notes", 0.60, 4, "复习生物笔记并默写重点", False),
+    ("rest", None, "relax", 0.50, 8, "晚饭后散步，放松一下", False),
+    ("rest", None, "sleep", 0.80, 6, "今天早点睡，保证睡眠", False),
+    ("social", None, "chat", 0.60, 6, "和同学聊天，心情轻松了一些", False),
+    ("social", None, "gathering", 0.60, 2, "参加班级集体活动", False),
+    ("entertainment", None, "video", 0.60, 4, "看了一会儿视频放松", False),
+    ("entertainment", None, "games", 0.60, 3, "打了一会儿游戏", False),
+    ("entertainment", None, "novel", 0.50, 2, "翻了一会儿课外书", False),
+    ("stress_release", None, "exercise", 0.70, 7, "去操场跑步，出一身汗", False),
+    ("stress_release", None, "walk", 0.50, 3, "在校园里散步平静心情", False),
+    ("negative", None, "give_up", 0.60, 2, "学不进去，发呆摆烂了一会儿", False),
+    ("negative", None, "breakdown", 0.70, 1, "压力太大，情绪有点崩溃", False),
+]
+
+# 弱科标记: "[弱科]" 出现在该科行 -> 针对弱科学习
+_WEAK_RE = re.compile(r"^\s{2}([^:：]+): [0-9.]+/[0-9.]+ \[弱科\]", re.MULTILINE)
+
+
+def _weighted_pick(prompt: str, entries: list[tuple[Any, int]]) -> Any:
+    """确定性加权选择（prompt hash 驱动）。"""
+    total = sum(w for _, w in entries)
+    if total <= 0:
+        return entries[0][0] if entries else None
+    idx = int(hashlib.md5(prompt.encode("utf-8")).hexdigest(), 16) % total
+    for item, w in entries:
+        if idx < w:
+            return item
+        idx -= w
+    return entries[-1][0]
+
+
+def _detect_mood(prompt: str) -> str:
+    m = re.search(r"心情[:：]\s*(\S+)", prompt)
+    if not m:
+        return "normal"
+    text = m.group(1)
+    if "很低落" in text or "不太好" in text or "严重失眠" in text:
+        return "low"
+    if "很好" in text or "还不错" in text:
+        return "high"
+    return "normal"
+
+
+def _detect_rest(prompt: str) -> bool:
+    return ("今日节奏" in prompt and ("小假" in prompt or "月假" in prompt or "休息" in prompt))
+
+
+def _detect_sleep_deprived(prompt: str) -> bool:
+    """解析睡眠描述（prompt 格式: "状态：...，睡得一般，..."）-> 缺觉。"""
+    return any(kw in prompt for kw in ("没怎么睡好", "严重失眠", "睡得一般"))
+
+
+def _resolve_varied_action(
+    prompt: str, scene: dict[str, Any], valid_subjects: list[str] | None = None
+) -> dict[str, Any]:
+    """按状态/性格/场景调制动作池后确定性选择。
+
+    valid_subjects: 场景配置的科目名（如 ["语文","数学",...]）；
+    科目选择必须与配置一致，否则会被 ActionSpec.coerce 校验丢弃。
+    """
+    entries = [[list(a), a[4]] for a in _BASE_ACTIONS]  # a[4] 是权重; 可变权重
+
+    def _scale(action_type, factor):
+        for i, (act, w) in enumerate(entries):
+            if act[0] == action_type:
+                entries[i][1] = max(1, int(w * factor))
+
+    # 场景调制
+    if scene["has_future"]:
+        # 未来记忆: 几乎总是针对弱科复盘
+        subject = _pick_weak_subject(prompt, valid_subjects) or (
+            valid_subjects[0] if valid_subjects else "math"
+        )
+        return {
+            "type": "study", "subject": subject, "method": "review_errors",
+            "intensity": 0.75, "future_ref": True,
+            "narrative_suffix": "想起未来的记忆，今晚专注复盘最容易出错的部分",
+        }
+    if scene["exam_ctx"]:
+        _scale("study", 2.0)
+        _scale("entertainment", 0.4)
+        _scale("negative", 0.6)
+    if scene["high_anxiety"]:
+        _scale("stress_release", 2.5)
+        _scale("negative", 1.8)
+        _scale("study", 0.85)
+    if scene["high_social"]:
+        _scale("social", 2.5)
+    if scene["low_discipline"]:
+        _scale("entertainment", 2.2)
+        _scale("negative", 2.0)
+        _scale("study", 0.7)
+    mood = _detect_mood(prompt)
+    if mood == "low":
+        _scale("social", 1.6)
+        _scale("rest", 1.6)
+        _scale("negative", 1.5)
+        _scale("study", 0.8)
+    if _detect_rest(prompt):
+        _scale("study", 0.5)
+        _scale("social", 2.0)
+        _scale("entertainment", 2.2)
+        _scale("rest", 2.0)
+    if _detect_sleep_deprived(prompt):
+        # 缺觉时优先补觉：rest 权重提升，学习强度降低
+        _scale("rest", 2.5)
+        _scale("study", 0.7)
+
+    action = _weighted_pick(prompt, entries)
+    action_type, subject, method, intensity, _w, suffix, future_ref = action
+    # study 且无明确科目时, 按 prompt 弱科标记或轮换选择科目
+    if action_type == "study" and subject is None:
+        subject = _pick_weak_subject(prompt, valid_subjects) or _pick_subject(prompt, valid_subjects)
+    return {
+        "type": action_type, "subject": subject, "method": method,
+        "intensity": intensity, "future_ref": future_ref,
+        "narrative_suffix": suffix,
+    }
+
+
+def _pick_subject(prompt: str, valid_subjects: list[str] | None = None) -> str:
+    subjects = valid_subjects or list(_STUDY_SUBJECTS)
+    if not subjects:
+        return "math"
+    return subjects[int(hashlib.md5((prompt + "#subject").encode("utf-8")).hexdigest(), 16) % len(subjects)]
+
+
+def _pick_weak_subject(prompt: str, valid_subjects: list[str] | None = None) -> str | None:
+    """解析 prompt 中的 [弱科] 标记（50% 概率针对弱科；科目名须在配置中）。"""
+    m = _WEAK_RE.findall(prompt)
+    if not m:
+        return None
+    subject = m[0].strip()
+    if valid_subjects is not None and subject not in valid_subjects:
+        return None
+    if int(hashlib.md5((prompt + "#weak").encode("utf-8")).hexdigest(), 16) % 2 == 0:
+        return subject
+    return None
+
+
 class RuleBasedLLM(BaseLLM):
     """无外部依赖的本地占位 LLM，输出结构化 Decision JSON。"""
 
@@ -304,62 +459,26 @@ class RuleBasedLLM(BaseLLM):
     def _build_decision_json(self, prompt: str) -> str:
         scene = self._detect_scene(prompt, exam_keywords=self._exam_keywords)
         name = self._extract_name(prompt)
-        profile = {"name": name}
-        pool: dict[str, Any] = {"future_memory": "future" if scene["has_future"] else ""}
-
-        if scene["has_future"]:
-            options = [
-                ("今晚重做昨天最错的数学题组，避免重蹈覆辙。", "math", "review_errors", 0.7, True),
-                ("今晚把英语错题按语法分类，只做两类薄弱点。", "english", "review_errors", 0.7, True),
-                ("稳住情绪，按番茄钟完成物理专题。", "physics", "targeted_practice", 0.7, True),
-            ]
-        elif scene["exam_ctx"] and scene["high_anxiety"]:
-            options = [
-                ("考前先做呼吸练习，再做一套中等题找手感。", "math", "drill_practice", 0.6, False),
-                ("把焦虑写成清单，只解最关键3题。", "math", "targeted_practice", 0.6, False),
-            ]
-        elif scene["exam_ctx"]:
-            options = [
-                ("做一套限时训练，再按失分点回补知识。", "math", "drill_practice", 0.75, False),
-                ("整理错题，针对性补弱。", "math", "review_errors", 0.75, False),
-            ]
-        elif scene["high_social"]:
-            options = [
-                ("和同桌互讲化学大题，再独立完成同类题。", "chemistry", "ask_peer", 0.7, False),
-                ("答疑30分钟后，锁定自己语文阅读错因。", "chinese", "ask_peer", 0.7, False),
-            ]
-        elif scene["low_discipline"]:
-            options = [
-                ("关掉手机45分钟，只做数学填空12题。", "math", "targeted_practice", 0.8, False),
-                ("拆成三段任务，每段只做一科。", "english", "targeted_practice", 0.7, False),
-            ]
-        else:
-            options = [
-                ("完成今天最弱科目的错题复盘，再做同类迁移题。", "math", "review_errors", 0.7, False),
-                ("做一套限时训练，按失分点回补知识。", "math", "drill_practice", 0.7, False),
-                ("把学习计划压缩为三件事，逐项执行。", None, "summarize", 0.65, False),
-            ]
-
-        narrative_suffix, subject, method, intensity, future_ref = self._pick(prompt, options)
-        narrative = f"我是{name}，{narrative_suffix}"
+        action = _resolve_varied_action(prompt, scene, valid_subjects=self._config.get_subject_names())
+        narrative = f"我是{name}，{action['narrative_suffix']}"
         decision = {
             "narrative": narrative,
             "primary_action": {
-                "type": "study",
-                "subject": subject,
-                "method": method,
-                "duration_hours": 1.5,
-                "intensity": intensity,
+                "type": action["type"],
+                "subject": action["subject"],
+                "method": action["method"],
+                "duration_hours": 1.5 if action["type"] == "study" else 1.0,
+                "intensity": action["intensity"],
                 "target_peer_id": None,
             },
             "secondary_action": None,
             "emotion_report": {
-                "mood_shift": 0.01 if not scene["exam_ctx"] else 0.0,
-                "anxiety_shift": -0.02 if scene["has_future"] else 0.0,
-                "fatigue_shift": 0.03,
+                "mood_shift": 0.02 if action["type"] in ("social", "entertainment", "rest", "stress_release") else (0.01 if action["type"] == "study" else -0.03),
+                "anxiety_shift": -0.02 if action["type"] in ("social", "rest", "stress_release") else (0.02 if action["type"] in ("entertainment", "negative") else 0.0),
+                "fatigue_shift": 0.03 if action["type"] == "study" else (0.0 if action["type"] == "rest" else 0.01),
             },
-            "reflection": "未来记忆提醒过这部分会出错" if future_ref else "今天有进展",
-            "future_memory_referenced": future_ref,
+            "reflection": "今天按计划执行",
+            "future_memory_referenced": action["future_ref"],
         }
         return json.dumps(decision, ensure_ascii=False)
 
@@ -479,33 +598,33 @@ class MockLLM(BaseLLM):
     def _build_decision_json(self, prompt: str) -> str:
         scene_info = self._detect_scene(prompt, exam_keywords=self._exam_keywords)
         name = self._extract_name(prompt)
-        scene_name = self._resolve_scene(prompt, scene_info)
-        action_template = self.SCENE_ACTION_MAP.get(scene_name, self.SCENE_ACTION_MAP["general"])
+        action = _resolve_varied_action(prompt, scene_info, valid_subjects=self._config.get_subject_names())
 
-        narratives = self._narratives_by_scene.get(scene_name) or self._narratives_by_scene.get("general")
+        # narrative 优先从场景候选池取（保留原有多样性），否则用动作后缀
+        narratives = self._narratives_by_scene.get("general")
         if narratives:
             narrative = self._pick(prompt, narratives).replace("{name}", name)
         else:
-            narrative = f"我是{name}，按计划完成今天的学习任务。"
+            narrative = f"我是{name}，{action['narrative_suffix']}"
 
         decision = {
             "narrative": narrative,
             "primary_action": {
-                "type": action_template["type"],
-                "subject": action_template.get("subject"),
-                "method": action_template["method"],
-                "duration_hours": 1.5,
-                "intensity": action_template.get("intensity", 0.7),
+                "type": action["type"],
+                "subject": action["subject"],
+                "method": action["method"],
+                "duration_hours": 1.5 if action["type"] == "study" else 1.0,
+                "intensity": action["intensity"],
                 "target_peer_id": None,
             },
             "secondary_action": None,
             "emotion_report": {
-                "mood_shift": 0.01,
-                "anxiety_shift": -0.02 if scene_info["has_future"] else 0.0,
-                "fatigue_shift": 0.03,
+                "mood_shift": 0.02 if action["type"] in ("social", "entertainment", "rest", "stress_release") else (0.01 if action["type"] == "study" else -0.03),
+                "anxiety_shift": -0.02 if action["type"] in ("social", "rest", "stress_release") else (0.02 if action["type"] in ("entertainment", "negative") else 0.0),
+                "fatigue_shift": 0.03 if action["type"] == "study" else (0.0 if action["type"] == "rest" else 0.01),
             },
             "reflection": "今天按计划执行",
-            "future_memory_referenced": action_template.get("future_ref", False),
+            "future_memory_referenced": action["future_ref"],
         }
         return json.dumps(decision, ensure_ascii=False)
 

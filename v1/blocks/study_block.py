@@ -284,9 +284,16 @@ class StudyBlock:
             self._apply_delta(pool, "mood", mood_inertia)
 
         # 焦虑基线回归（向 0.5）：防止焦虑粘滞（此前焦虑只能靠动作下降）
-        anxiety_regression = (0.5 - float(pool.get("anxiety_level", 0.5))) * 0.05
+        anxiety_regression = (0.5 - float(pool.get("anxiety_level", 0.5))) * 0.06
         if anxiety_regression:
             self._apply_delta(pool, "anxiety", anxiety_regression)
+
+        # 疲劳基线回归（向 0.35）：疲劳是可恢复资源，不学习也会自然恢复；
+        # 此前无回归机制，study 动作持续积累导致疲劳饱和(0.95)、
+        # 学习效率被打到 7 折，是长程分数下滑的根源
+        fatigue_regression = (0.35 - float(pool.get("fatigue", 0.35))) * 0.12
+        if fatigue_regression:
+            self._apply_delta(pool, "fatigue", fatigue_regression)
 
         state_snapshot = self._build_state_snapshot(pool, profile)
         interaction_effects = self._state_interactions.compute_interactions(state_snapshot)

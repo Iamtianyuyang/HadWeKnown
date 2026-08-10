@@ -363,6 +363,9 @@ class SimulationEngine:
                 if row is None:
                     continue
                 daily.append(row)
+                # 更新当日基线（score_delta = 当日变化；此前从未更新，
+                # delta 恒等于"累计变化"，前端"当日涨跌"显示错误）
+                previous_daily_score[agent.id] = float(row["daily_score"])
                 if self._rng.random() < self.env.peer_interaction_probability and len(agents) > 1:
                     peer = self._rng.choice([a for a in agents if a.id != agent.id])
                     await agent.interact_with_peer(peer)

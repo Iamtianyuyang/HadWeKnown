@@ -39,7 +39,7 @@ class FactorGraph:
             # 2. 睡眠 → 成绩（睡眠差→效率低）
             FactorEdge(
                 source="sleep", target="score",
-                strength=0.25,
+                strength=0.15,
                 condition=lambda s: s.get("sleep", 6.5) < 6.0,
                 description="睡眠不足影响学习效率：昨晚没睡好，今天脑子转不动",
             ),
@@ -246,6 +246,9 @@ class FactorGraph:
             if edge.source in ("sleep",):
                 # sleep 越低 → target 越受影响（正向 delta = 升高目标因子如 anxiety）
                 influence = edge.strength * (1.0 - source_val / 8.5)  # sleep 范围 4.5~8.5
+                if edge.target == "score":
+                    # 睡眠差 → 成绩负影响（此前方向反了：睡眠越差分数越高）
+                    influence = -influence
             elif edge.source in ("score_trend",):
                 # score_trend 可正可负，直接用
                 influence = edge.strength * source_val / 50.0  # 归一化

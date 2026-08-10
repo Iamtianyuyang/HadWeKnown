@@ -17,10 +17,10 @@ from v1.blocks.decision_schema import ActionSpec, Decision
 
 ACTION_EFFECTS: dict[tuple[str, str], dict[str, float]] = {
     # === Study ===
-    ("study", "review_errors"):     {"mood": +0.020, "score_method": +0.20, "fatigue": +0.030, "strategy_clarity": +0.020},
-    ("study", "drill_practice"):    {"mood": +0.000, "score_method": +0.10, "fatigue": +0.050, "confidence": +0.010},
+    ("study", "review_errors"):     {"mood": +0.020, "score_method": +0.20, "fatigue": +0.025, "strategy_clarity": +0.020},
+    ("study", "drill_practice"):    {"mood": +0.000, "score_method": +0.10, "fatigue": +0.040, "confidence": +0.010},
     ("study", "review_notes"):      {"mood": +0.010, "score_method": +0.08, "fatigue": +0.020, "strategy_clarity": +0.015},
-    ("study", "targeted_practice"): {"mood": +0.020, "score_method": +0.15, "fatigue": +0.040, "strategy_clarity": +0.025},
+    ("study", "targeted_practice"): {"mood": +0.020, "score_method": +0.15, "fatigue": +0.035, "strategy_clarity": +0.025},
     ("study", "summarize"):         {"mood": +0.010, "score_method": +0.12, "fatigue": +0.020, "strategy_clarity": +0.030},
     ("study", "ask_peer"):          {"mood": +0.025, "score_method": +0.10, "fatigue": +0.020, "social": +0.010, "confidence": +0.010},
     ("study", "ask_teacher"):       {"mood": +0.020, "score_method": +0.12, "fatigue": +0.020, "teacher_trust": +0.020, "confidence": +0.015},
