@@ -50,6 +50,31 @@ export function AnalyticsPage() {
 
   const [refreshKey, setRefreshKey] = useState(0)
 
+  // === 数据契约适配（后端 -> 卡片期望格式） ===
+  // 后端 heatmap 返回 {agents:[{id,name,days,values}]}，HeatmapCard 期望 {students:[...]}
+  const heatmapToStudents = (data) => {
+    if (!data) return { students: [] }
+    if (Array.isArray(data.agents)) return { ...data, students: data.agents }
+    return { students: [] }
+  }
+
+  // 后端 sankey 返回 {flows:[{tier_a,tier_b,...}], tier_counts}，
+  // SankeyChartCard 期望 d3-sankey 的 {nodes:[{id}], links:[{source,target,value}]}
+  const sankeyToNodesLinks = (data) => {
+    if (!data || !Array.isArray(data.flows)) return { nodes: [], links: [] }
+    const tiers = new Set()
+    data.flows.forEach((f) => {
+      if (f.tier_a) tiers.add(f.tier_a)
+      if (f.tier_b) tiers.add(f.tier_b)
+    })
+    return {
+      nodes: [...tiers].map((t) => ({ id: t, name: t })),
+      links: data.flows
+        .filter((f) => f.tier_a && f.tier_b)
+        .map((f) => ({ source: f.tier_a, target: f.tier_b, value: 1 })),
+    }
+  }
+
   const loadAll = useCallback(() => {
     setLoading(true)
     Promise.all([
@@ -478,14 +503,14 @@ export function AnalyticsPage() {
         {/* 热力图 */}
         {visibleCharts.has('heatmap') && (
           <Box sx={{ mt: 3 }}>
-            <HeatmapCard data={heatmapData} metric="score" title="成绩热力图" />
+            <HeatmapCard data={heatmapToStudents(heatmapData)} metric="score" title="成绩热力图" />
           </Box>
         )}
 
         {/* Sankey图 */}
         {visibleCharts.has('sankey') && (
           <Box sx={{ mt: 3 }}>
-            <SankeyChartCard data={sankeyData} title="学生流向分析" />
+            <SankeyChartCard data={sankeyToNodesLinks(sankeyData)} title="学生流向分析" />
           </Box>
         )}
 

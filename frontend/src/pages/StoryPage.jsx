@@ -298,7 +298,7 @@ export function StoryPage({ dayData, daySummary, events, status: wsStatus, compa
 
           {/* 学生互动 - 中卡片 */}
           <BentoCard size="medium">
-            <StudentInteractionCard agents={currentAgents} />
+            <StudentInteractionCard agents={currentAgents} events={events} />
           </BentoCard>
 
           {/* 趋势对比 - 中卡片 */}

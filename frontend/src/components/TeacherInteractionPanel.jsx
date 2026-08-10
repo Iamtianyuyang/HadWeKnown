@@ -20,16 +20,18 @@ export function TeacherInteractionPanel({ open, onClose }) {
   const [interactions, setInteractions] = useState([])
   const [loading, setLoading] = useState(false)
   const [newInteraction, setNewInteraction] = useState({
-    student_id: '',
-    interaction_type: 'encourage',
+    scope: 'class',          // class 全班 / individual 指定学生
+    teacher_role: '班主任',
+    target_agent_id: '',
     message: '',
   })
 
   const fetchInteractions = async () => {
     setLoading(true)
     try {
+      // 后端返回 {events: [...]}
       const res = await simulationApi.getTeacherInteractions()
-      setInteractions(res.data || [])
+      setInteractions(res.data?.events || [])
     } catch (err) {
       console.error('Failed to fetch interactions:', err)
     } finally {
@@ -43,16 +45,21 @@ export function TeacherInteractionPanel({ open, onClose }) {
     }
   }, [open])
 
+  // 后端载荷: {scope, teacher_role, target_agent_ids: [], message}
   const handleCreateInteraction = async () => {
-    if (!newInteraction.student_id || !newInteraction.message) return
+    if (!newInteraction.message) return
+    if (newInteraction.scope === 'individual' && !newInteraction.target_agent_id) return
 
     try {
-      await simulationApi.createTeacherInteraction(newInteraction)
-      setNewInteraction({
-        student_id: '',
-        interaction_type: 'encourage',
-        message: '',
+      await simulationApi.createTeacherInteraction({
+        scope: newInteraction.scope,
+        teacher_role: newInteraction.teacher_role,
+        target_agent_ids: newInteraction.scope === 'individual'
+          ? [newInteraction.target_agent_id]
+          : [],
+        message: newInteraction.message,
       })
+      setNewInteraction((prev) => ({ ...prev, message: '', target_agent_id: '' }))
       fetchInteractions()
     } catch (err) {
       console.error('Failed to create interaction:', err)
@@ -119,27 +126,22 @@ export function TeacherInteractionPanel({ open, onClose }) {
             创建新互动
           </Typography>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            <TextField
-              size="small"
-              label="学生ID"
-              placeholder="输入学生ID"
-              value={newInteraction.student_id}
-              onChange={(e) => setNewInteraction(prev => ({ ...prev, student_id: e.target.value }))}
-              sx={{ '& .MuiOutlinedInput-root': { borderRadius: 'var(--radius-md)' } }}
-            />
             <Box sx={{ display: 'flex', gap: 0.5 }}>
-              {interactionTypes.map((type) => (
+              {[
+                { value: 'class', label: '全班' },
+                { value: 'individual', label: '指定学生' },
+              ].map((opt) => (
                 <Chip
-                  key={type.value}
-                  label={type.label}
+                  key={opt.value}
+                  label={opt.label}
                   size="small"
-                  onClick={() => setNewInteraction(prev => ({ ...prev, interaction_type: type.value }))}
+                  onClick={() => setNewInteraction((prev) => ({ ...prev, scope: opt.value }))}
                   sx={{
                     cursor: 'pointer',
-                    bgcolor: newInteraction.interaction_type === type.value
-                      ? type.color
+                    bgcolor: newInteraction.scope === opt.value
+                      ? 'var(--color-accent)'
                       : 'var(--color-surface)',
-                    color: newInteraction.interaction_type === type.value
+                    color: newInteraction.scope === opt.value
                       ? '#fff'
                       : 'var(--color-text-muted)',
                     fontWeight: 600,
@@ -147,6 +149,23 @@ export function TeacherInteractionPanel({ open, onClose }) {
                 />
               ))}
             </Box>
+            <TextField
+              size="small"
+              label="教师角色"
+              value={newInteraction.teacher_role}
+              onChange={(e) => setNewInteraction((prev) => ({ ...prev, teacher_role: e.target.value }))}
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: 'var(--radius-md)' } }}
+            />
+            {newInteraction.scope === 'individual' && (
+              <TextField
+                size="small"
+                label="目标学生ID"
+                placeholder="如 agent_001"
+                value={newInteraction.target_agent_id}
+                onChange={(e) => setNewInteraction((prev) => ({ ...prev, target_agent_id: e.target.value }))}
+                sx={{ '& .MuiOutlinedInput-root': { borderRadius: 'var(--radius-md)' } }}
+              />
+            )}
             <TextField
               size="small"
               label="互动内容"
@@ -159,7 +178,7 @@ export function TeacherInteractionPanel({ open, onClose }) {
             />
             <Button
               variant="contained"
-              disabled={!newInteraction.student_id || !newInteraction.message}
+              disabled={!newInteraction.message || (newInteraction.scope === 'individual' && !newInteraction.target_agent_id)}
               onClick={handleCreateInteraction}
               sx={{
                 borderRadius: 'var(--radius-md)',
@@ -195,7 +214,7 @@ export function TeacherInteractionPanel({ open, onClose }) {
             <List sx={{ p: 0, maxHeight: 300, overflow: 'auto' }}>
               {interactions.map((interaction, index) => (
                 <ListItem
-                  key={index}
+                  key={interaction.id || index}
                   sx={{
                     borderRadius: 'var(--radius-md)',
                     border: '1px solid var(--color-border)',
@@ -209,21 +228,21 @@ export function TeacherInteractionPanel({ open, onClose }) {
                         <Chip
                           size="small"
                           icon={<User size={12} />}
-                          label={interaction.student_id}
+                          label={interaction.teacher_role || '老师'}
                           sx={{ height: 20, fontSize: 10 }}
                         />
                         <Chip
                           size="small"
-                          label={interactionTypes.find(t => t.value === interaction.interaction_type)?.label || interaction.interaction_type}
+                          label={interaction.scope === 'class' ? '全班' : `学生 ${(interaction.target_agent_ids || []).join(',')}`}
                           sx={{
                             height: 20,
                             fontSize: 10,
-                            bgcolor: interactionTypes.find(t => t.value === interaction.interaction_type)?.color || 'var(--color-surface-muted)',
-                            color: '#fff',
+                            bgcolor: 'var(--color-accent-light)',
+                            color: 'var(--color-accent)',
                           }}
                         />
                         <Typography variant="caption" sx={{ color: 'var(--color-text-muted)', ml: 'auto' }}>
-                          {formatDate(interaction.created_at)}
+                          Day {interaction.day ?? '-'} T-{interaction.timeline ?? '-'}
                         </Typography>
                       </Box>
                     }
