@@ -25,6 +25,7 @@ export function App() {
   }
 
   const { dayData, connected, status: wsStatus, daySummary, events, dayCache } = useSimulationWS()
+  connectedRef.current = connected
 
   const [status, setStatus] = useState(null)
   const [compareData, setCompareData] = useState({ summary: {}, agents: [] })
@@ -40,6 +41,7 @@ export function App() {
     rng_seed: 42,
   })
 
+  const connectedRef = useRef(false)
   const refreshStatus = () => simulationApi.getStatus().then((r) => setStatus(r.data))
   const refreshCompare = () => resultsApi.getCompare().then((r) => setCompareData(r.data))
 
@@ -67,8 +69,11 @@ export function App() {
         rng_seed: run.rng_seed ?? prev.rng_seed,
       }))
     })
+    // WS 已连接时轮询只兜底（不覆盖 WS 实时状态）
     const timer = setInterval(() => {
-      refreshStatus()
+      if (!connectedRef.current) {
+        refreshStatus()
+      }
     }, 3000)
     return () => clearInterval(timer)
   }, [])

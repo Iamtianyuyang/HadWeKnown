@@ -9,7 +9,7 @@ const getBaseURL = () => {
 
 export const api = axios.create({
   baseURL: getBaseURL(),
-  timeout: 30000,
+  timeout: 60000,
 })
 
 // F7: 统一错误处理 — 派发全局事件供 UI 提示（App 监听显示 Snackbar）
@@ -59,7 +59,7 @@ export const resultsApi = {
   getCompare: () => api.get('/results/compare'),
   getSankey: () => api.get('/results/compare/sankey'),
   getCausalChains: (topN = 3) => api.get('/results/causal-chains', { params: { top_n: topN } }),
-  exportMarkdown: () => api.get('/results/export/markdown', { responseType: 'blob' }),
+  exportMarkdown: () => api.get('/results/export/markdown', { responseType: 'blob', timeout: 120000 }),
   exportJson: () => api.get('/results/export/json'),
   getGroupStats: () => api.get('/results/group-stats'),
   getKeyEvents: (topN = 20) => api.get('/results/key-events', { params: { top_n: topN } }),

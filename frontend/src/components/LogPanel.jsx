@@ -26,13 +26,16 @@ export function LogPanel({ open, onClose }) {
   const containerRef = useRef(null)
   const intervalRef = useRef(null)
 
-  // 定期拉取日志
+  // 定期拉取日志（latestSeq 用 ref 追踪，避免每次新日志都重建 interval）
+  const latestSeqRef = useRef(latestSeq)
+  latestSeqRef.current = latestSeq
+
   useEffect(() => {
     if (!open) return
 
     const fetchLogs = () => {
       simulationApi.getLogs({
-        since: latestSeq,
+        since: latestSeqRef.current,
         limit: 200,
         include_debug: includeDebug,
       }).then((res) => {
@@ -43,7 +46,7 @@ export function LogPanel({ open, onClose }) {
             // 保留最近 500 条
             return combined.slice(-500)
           })
-          setLatestSeq(res.data?.latest_seq || latestSeq)
+          setLatestSeq(res.data?.latest_seq || latestSeqRef.current)
         }
       }).catch(() => {})
     }
@@ -51,7 +54,7 @@ export function LogPanel({ open, onClose }) {
     fetchLogs()
     intervalRef.current = setInterval(fetchLogs, 2000)
     return () => clearInterval(intervalRef.current)
-  }, [open, latestSeq, includeDebug])
+  }, [open, includeDebug])
 
   // 自动滚动
   useEffect(() => {
