@@ -19,6 +19,11 @@ HadWeKnown/
 │   │   └── snapshot_service.py      # 快照管理
 │   └── ws/               # WebSocket（支持 ?timeline=A/B 订阅过滤）
 ├── frontend/             # React + Vite 前端可视化
+│   ├── src/pages/        # 故事页 / 分析页
+│   ├── src/components/   # 卡片/控制台/会话/教师互动等
+│   │   └── ui/           # 设计基元（Surface/StatusBadge/ProgressBar/EmptyState）
+│   ├── src/hooks/        # WS hook + 纯逻辑（wsUtils 可单测）
+│   └── src/api/          # API client（全端点封装 + 全局错误拦截器）
 ├── v1/                   # 核心模拟引擎（无 FastAPI 依赖，可 CLI 独立运行）
 │   ├── agents/           # Agent 定义
 │   ├── blocks/           # 决策模块
@@ -243,33 +248,59 @@ curl http://localhost:8000/results/key-events?top_n=20
 ## 测试
 
 ```bash
-# 运行全部测试
+# 后端 + 引擎（含长程稳定性）
 python -m pytest v1/tests/ backend/tests/ -v
 
-# 仅运行分析模块测试
-python -m pytest v1/tests/test_causal_chain.py v1/tests/test_export.py v1/tests/test_group_stats.py v1/tests/test_event_detector.py -v
-
-# 仅运行后端测试
+# 仅后端 API
 python -m pytest backend/tests/ -v
+
+# 前端（vitest）
+cd frontend && npm test
+
+# 构建前端
+cd frontend && npm run build
 ```
+
+测试覆盖：
+- **后端**：API 端点、服务层、会话/回放/快照、B 线校验、引擎事件序列
+- **引擎**：每日循环、快照恢复、关系系统、决策池、教师互动
+- **算法校准**（`v1/tests/test_score_calibration.py`）：学习必涨、摆烂必跌、偏科受限、弱科追赶、状态耦合
+- **行为等价**（`v1/tests/test_engine_parity.py`）：引擎 vs golden 数据逐行一致
+- **前端**：utils 纯函数（format/extractNarrative）、WS 消息处理（wsUtils）
+- **端到端**：全 API 冒烟 69 项 + 功能矩阵 16 项（真实 HTTP）
 
 ## API 端点
 
 | 模块 | 端点 | 说明 |
 |------|------|------|
 | 仿真控制 | `POST /simulation/start` | 启动 Timeline A |
-| | `POST /simulation/rollback` | 启动 Timeline B |
-| | `POST /simulation/pause/resume/stop` | 仿真控制 |
+| | `POST /simulation/rollback` | 启动 Timeline B（记忆注入） |
+| | `POST /simulation/pause /resume /stop /reset` | 仿真控制 |
+| | `POST /simulation/step-once` | 暂停状态下单步推进一天 |
+| | `POST /simulation/speed` | 速度档位 normal/fast/max |
 | | `GET /simulation/status` | 当前状态 |
-| Agent | `GET /agents` | 学生列表 |
+| | `GET /simulation/logs` | 日志（since 增量拉取） |
+| | `GET /simulation/llm-stats` | LLM 统计（限流/熔断/缓存） |
+| | `GET /simulation/heatmap-data` | 热力图数据（?timeline=A/B） |
+| | `POST /simulation/config` | 保存运行/LLM 配置 |
+| Agent | `GET /agents?timeline=A/B` | 学生列表（可从 replay 恢复指定线） |
+| | `GET /agents/{id}?timeline=` | 学生详情 |
 | | `GET /agents/{id}/history` | 学生历史 |
+| | `GET /agents/relationships` | 关系网络（真实关系系统） |
+| | `GET/POST /simulation/teacher-interactions` | 教师互动 |
 | 分析 | `GET /results/compare` | A/B 对比 |
+| | `GET /results/compare/sankey` | 流向数据（flows/tier_counts） |
 | | `GET /results/causal-chains` | 因果链分析 |
 | | `GET /results/group-stats` | 群体统计 |
 | | `GET /results/key-events` | 关键事件 |
-| | `GET /results/export/markdown` | 导出报告 |
-| 会话 | `POST /simulation/sessions` | 创建会话 |
-| | `GET /simulation/sessions` | 列出会话 |
+| | `GET /results/export/markdown|json` | 导出报告 |
+| | `GET /results/replay/{A/B}/day/{n}` | 单日回放 |
+| 会话 | `POST/GET /simulation/sessions` | 创建/列出会话 |
+| | `POST /simulation/sessions/save-current` | 保存当前运行（只含本次时间线） |
+| | `POST /simulation/sessions/{id}/load` | 加载会话（重建内存/可续 B 线） |
+| | `GET /simulation/sessions/{id}/replay/...` | 会话回放 |
+| 场景 | `GET /scenarios/templates` | 场景模板列表 |
+| | `POST /scenarios/generate` | AI 生成自定义场景 |
 
 完整 API 文档：`docs/api-reference.md`
 
