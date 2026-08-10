@@ -87,7 +87,8 @@ class StudyBlock:
             score_trend = recent[-1] - recent[0]
         day = int(pool.get("day", 0))
         days_until = max(0, self.params.days_until_gaokao - day)
-        exam_proximity = max(0, 1.0 - days_until / 365.0)
+        total_days = max(1, self._config.time.total_days)
+        exam_proximity = max(0, 1.0 - days_until / total_days)
         return {
             "anxiety": float(pool.get("anxiety_level", 0.5)),
             "sleep": float(pool.get("sleep_hours", 6.5)),
@@ -102,17 +103,24 @@ class StudyBlock:
             "exam_proximity": exam_proximity,
         }
 
-    def _apply_factor_graph(self, pool: dict[str, Any], profile: dict[str, Any]) -> list[str]:
+    def _apply_factor_graph(self, pool: dict[str, Any], profile: dict[str, Any]) -> tuple[list[str], float]:
+        """应用因子图联动。
+
+        Returns:
+            (active_relationships, score_delta)：score 目标的影响单独返回，
+            由调用方按比例分配到各科（_apply_delta 对 score 是 no-op）。
+        """
         if self._factor_graph is None:
-            return []
+            return [], 0.0
         state = self._build_state_snapshot(pool, profile)
         influences = self._factor_graph.compute_influences(state)
+        score_delta = float(influences.pop("score", 0.0))
         for factor, delta in influences.items():
             self._apply_delta(pool, factor, delta)
         score_history = pool.get("_score_history", [])
         score_history.append(float(pool.get("score", 500)))
         pool["_score_history"] = score_history[-10:]
-        return self._factor_graph.get_active_relationships(state)
+        return self._factor_graph.get_active_relationships(state), score_delta
 
     def build_prompt(self, context: str) -> str:
         profile = self.agent.profile
@@ -275,17 +283,35 @@ class StudyBlock:
         if mood_inertia:
             self._apply_delta(pool, "mood", mood_inertia)
 
+        # 焦虑基线回归（向 0.5）：防止焦虑粘滞（此前焦虑只能靠动作下降）
+        anxiety_regression = (0.5 - float(pool.get("anxiety_level", 0.5))) * 0.05
+        if anxiety_regression:
+            self._apply_delta(pool, "anxiety", anxiety_regression)
+
         state_snapshot = self._build_state_snapshot(pool, profile)
         interaction_effects = self._state_interactions.compute_interactions(state_snapshot)
+        # 状态联动的 score 影响单独收集（_apply_delta 对 score 是 no-op）
+        score_interaction_delta = float(interaction_effects.pop("score", 0.0))
         for target, delta in interaction_effects.items():
             self._apply_delta(pool, target, delta)
         active_rules = self._state_interactions.get_active_rules(state_snapshot)
         if active_rules:
             pool["_active_interactions"] = active_rules
 
-        active_relationships = self._apply_factor_graph(pool, profile)
+        active_relationships, score_graph_delta = self._apply_factor_graph(pool, profile)
         if active_relationships:
             pool["_active_relationships"] = active_relationships
+
+        # 汇总状态联动 + 因子图对 score 的影响，按各科占比分配
+        score_linkage_delta = score_interaction_delta + score_graph_delta
+        if score_linkage_delta and hasattr(self.agent, "subject_manager") and self.agent.subject_manager:
+            sm = self.agent.subject_manager
+            current_total = sm.total_score()
+            if current_total > 0:
+                for name, subj in sm.subjects.items():
+                    share = subj.score / current_total
+                    subj.score = max(0.0, min(subj.max_score, subj.score + score_linkage_delta * share))
+            pool["score"] = sm.total_score()
 
         score_min = float(self._score_model.get("score_min", 200.0))
         score_max = float(self._score_model.get("score_max", 750.0))

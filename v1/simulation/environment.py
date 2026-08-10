@@ -309,7 +309,9 @@ class SimulationEnvironment:
             drive_bonus = (drive - 0.5) * 6
             noise = self._rng.gauss(0, float(self.score_model.get("exam_noise_sigma", 8.0)))
 
-            if day == self._config.time.total_days:
+            if day == self._config.time.total_days - 1:
+                # 最后一天（day 从 0 开始，total_days-1 是高考日）；
+                # 此前写成 day == total_days 恒假，final bonus 从未生效
                 bonus = self._config.milestones.final_score_bonus
                 anxiety_penalty *= float(bonus.get("anxiety_scale", 0.75))
                 noise *= float(bonus.get("noise_scale", 0.7))
@@ -362,8 +364,8 @@ class SimulationEnvironment:
         anxiety_penalty = max(0.0, anxiety - 0.55) * float(self.score_model.get("exam_anxiety_penalty_scale", 20))
         sleep_bonus = -10 if sleep_hours < 5.5 else (3 if sleep_hours >= 7.0 else 0)
         drive_bonus = (drive - 0.5) * 6
-        noise = self._rng.gauss(0, float(self.score_model.get("exam_noise_sigma", 8.0)))
-        if day == self._config.time.total_days:
+        noise = self._rng.gauss(0, float(self.score_model.get("exam_noise_sigma", 5.0)))
+        if day == self._config.time.total_days - 1:
             bonus = self._config.milestones.final_score_bonus
             anxiety_penalty *= float(self.score_model.get("final_anxiety_scale", bonus.get("anxiety_scale", 0.75)))
             noise *= float(self.score_model.get("final_noise_scale", bonus.get("noise_scale", 0.7)))

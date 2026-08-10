@@ -63,11 +63,14 @@ async def save_snapshot(agents: list[Any], tag: str, base_dir: str | Path = "v1/
                 },
             }
         rm = getattr(agent, "relationship_manager", None)
+        # 附带 score_model，供恢复时重建 subject_manager（科目分数随快照回滚）
+        score_model = getattr(getattr(agent, "study_block", None), "_score_model", None) or {}
         snapshot[agent.id] = {
             "profile": agent.profile,
             "data_pool": dict(agent.custom_data_pool),
             "memory": memory_data,
             "relationship_manager": rm.to_dict() if rm is not None else None,
+            "score_model": dict(score_model),
         }
 
     base_path = Path(base_dir)
@@ -90,6 +93,25 @@ async def load_snapshot(path: str | Path, agents: list[Any]) -> None:
             agent.relationship_manager = RelationshipManager.from_dict(rm_data)
         else:
             agent.relationship_manager = None
+
+        # 重建 subject_manager：科目分数必须回到快照点
+        # （此前只恢复 data_pool，subject_manager 仍停留在 A 线末尾状态，
+        #  导致 B 线起点科目分数错误）
+        subjects_raw = agent.custom_data_pool.get("subjects")
+        if isinstance(subjects_raw, dict) and subjects_raw:
+            first_val = next(iter(subjects_raw.values()))
+            if isinstance(first_val, dict):  # SubjectState dicts
+                initial_scores = {
+                    name: float(d.get("score", 0.0)) for name, d in subjects_raw.items()
+                }
+            else:  # bare numbers
+                initial_scores = {name: float(v) for name, v in subjects_raw.items()}
+            from v1.blocks.subject_manager import SubjectManager
+            agent.subject_manager = SubjectManager(
+                initial_scores=initial_scores,
+                score_model=data.get("score_model") or {},
+                config=getattr(agent, "_config", None),
+            )
         await agent.memory.clear()
         mem_data = data.get("memory", [])
         if isinstance(mem_data, dict) and mem_data.get("type") == "episodic":

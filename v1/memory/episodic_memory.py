@@ -125,10 +125,13 @@ class EpisodicMemory:
             self._memory_file.parent.mkdir(parents=True, exist_ok=True)
             lines = ["# 学生记忆\n"]
 
-            # 保存最近的记忆（带衰减权重）
+            # 保存最近的记忆（带衰减权重：按距最新条目的天数，而非绝对 day）
             recent = self.get_recent(20)
+            if not recent:
+                return
+            latest_day = recent[-1].day
             for entry in recent:
-                days_ago = entry.day
+                days_ago = max(0, latest_day - entry.day)
                 weight = self._decay_factor ** days_ago
                 if weight < 0.1:  # 权重太低的记忆不保存
                     continue

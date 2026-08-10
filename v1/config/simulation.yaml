@@ -59,7 +59,8 @@ score_model:
   mood_weight: 0.6
   method_weight: 0.4
   anxiety_penalty_scale: 0.7
-  exam_noise_sigma: 8.0
+  exam_noise_sigma: 5.0
+  exam_mood_bonus_scale: 15
   gaokao_bonus: 8.0
   gaokao_noise_scale: 0.7
   gaokao_anxiety_scale: 0.75

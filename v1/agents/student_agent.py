@@ -96,7 +96,8 @@ class StudentAgent:
         self.study_block = StudyBlock(
             llm=self.llm,
             agent=self,
-            params=StudyBlockParams(),
+            # 倒计时与场景总天数对齐（此前硬编码 365，自定义场景会错位）
+            params=StudyBlockParams(days_until_target=int(self._config.time.total_days)),
             rng_seed=rng_seed,
             score_model=score_model,
             factor_graph=factor_graph,

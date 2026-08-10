@@ -127,8 +127,14 @@ class SubjectManager:
         return {name: s.score / s.max_score for name, s in self.subjects.items()}
 
     def imbalance_penalty(self) -> float:
+        """偏科惩罚（按比例标准差衡量）。
+
+        原实现 pstdev*30 过强：中等偏科(pstdev≈0.06)每科每天扣 ~0.3 分，
+        完全吞掉学习增益导致分数系统负漂移。降权至 *8 后，
+        惩罚量级与每日学习增益(0.05~0.15/科)可比，仍保留偏科约束力。
+        """
         rates = list(self.score_rates().values())
-        return pstdev(rates) * 30 if len(rates) > 1 else 0.0
+        return pstdev(rates) * 8 if len(rates) > 1 else 0.0
 
     def _update_weak_labels(self) -> None:
         rates = self.score_rates()
@@ -176,8 +182,8 @@ class SubjectManager:
         anxiety_penalty_scale = float(sm.get("anxiety_penalty_scale", 0.7))
         mood_weight = float(sm.get("mood_weight", 0.6))
         method_weight = float(sm.get("method_weight", 0.4))
-        daily_gain = float(sm.get("daily_gain_scale", 0.08))
-        noise_sigma = float(sm.get("daily_noise_sigma", 0.5))
+        daily_gain = float(sm.get("daily_gain_scale", 0.30))
+        noise_sigma = float(sm.get("daily_noise_sigma", 0.25))
 
         state = soft_state or {}
         motivation = float(state.get("motivation", 0.6))
@@ -187,22 +193,31 @@ class SubjectManager:
         teacher_trust = float(state.get("teacher_trust", 0.5))
         strategy_clarity = float(state.get("strategy_clarity", 0.5))
 
-        imb = self.imbalance_penalty()
+        # 偏科调节系数：pstdev 0.1 -> 效率 85%，pstdev 0.2 -> 70%（封顶 70%）
+        # 原实现为每科扣分（imb/6 恒定），量级压过学习增益导致分数系统负漂移；
+        # 乘性调节保留"偏科受限"语义且不会产生负收益。
+        imb_ratio = min(0.30, self.imbalance_penalty() / 8 * 1.5)
+        balance_factor = 1.0 - imb_ratio
         deltas: dict[str, float] = {}
 
+        primary = decision.primary_action if isinstance(decision, Decision) else None
+        is_study = primary is not None and primary.type == "study"
+        is_negative = primary is not None and primary.type in ("negative", "superstition")
         weak_subject_targeted = False
-        if isinstance(decision, Decision) and decision.primary_action.subject is not None:
+        if primary is not None and primary.subject is not None:
             weak_subject_targeted = (
-                decision.primary_action.subject in self.get_weak_subjects()
+                primary.subject in self.get_weak_subjects()
             )
+
+        n_subjects = max(1, len(self.subject_names))
 
         for name in self.subject_names:
             s = self.subjects[name]
             mf = self.method_factor(name, decision)
 
-            # Ceiling factor: 边际递减，避免负值
+            # Ceiling factor: 边际递减，避免负值（放宽：高分段仍保留学习收益）
             score_ratio = s.score / s.max_score
-            ceiling_factor = max(0.15, 1.0 - score_ratio * 0.8)
+            ceiling_factor = max(0.25, 1.0 - score_ratio * 0.6)
 
             # 马太效应: 非线性，高能力者优势更大
             matthew = 1.0 + self._dimension(name).matthew_effect * max(0, s.ability - 0.5) ** 1.3
@@ -252,14 +267,24 @@ class SubjectManager:
             confidence_bonus = 1.0 + (confidence - 0.5) * 0.2
 
             # 弱科额外投入: 若决策明确针对弱科，提升学习效果
-            weak_bonus = 1.15 if (s.is_weak and weak_subject_targeted and
+            weak_bonus = 1.25 if (s.is_weak and weak_subject_targeted and
                                   isinstance(decision, Decision) and
                                   decision.primary_action.subject == name) else 1.0
 
+            # 学习增益仅 study 动作（非目标科经 spillover 仍正增益）；
+            # 非学习动作按状态调制自然退化，避免"休息也涨分"
+            if is_study:
+                gain_terms = (
+                    (mood_factor * mood_weight + mf * method_weight)
+                    * effective_hours
+                    * daily_gain
+                )
+            else:
+                decay = daily_gain * (1.4 if is_negative else 0.9)
+                gain_terms = -decay * (0.6 + mood * 0.8) * sleep_factor
+
             base = (
-                (mood_factor * mood_weight + mf * method_weight)
-                * effective_hours
-                * daily_gain
+                gain_terms
                 * sleep_factor
                 * ceiling_factor
                 * self._dimension(name).growth_rate
@@ -271,14 +296,18 @@ class SubjectManager:
                 * strategy_bonus
                 * confidence_bonus
                 * weak_bonus
-                / 6
-                - imb / 6
+                * (balance_factor if is_study else 1.0)
+                / n_subjects
             )
             noise = rng.gauss(0, noise_sigma)
             delta = base + noise
             s.score = max(0.0, min(s.max_score, s.score + delta))
             s.daily_delta = delta
-            s.ability = min(1.0, s.ability + 0.001 * abs(delta) * self._dimension(name).growth_rate)
+            # 弱科能力成长加速（追赶机制），强科保持原速
+            ability_gain = 0.001 * abs(delta) * self._dimension(name).growth_rate
+            if s.is_weak:
+                ability_gain *= 1.5
+            s.ability = min(1.0, s.ability + ability_gain)
             deltas[name] = round(delta, 4)
 
         self._clamp_total_score()
@@ -289,13 +318,16 @@ class SubjectManager:
         return {name: asdict(s) for name, s in self.subjects.items()}
 
     @classmethod
-    def from_dict(cls, data: dict, config: ScenarioConfig | None = None) -> SubjectManager:
+    def from_dict(
+        cls, data: dict, config: ScenarioConfig | None = None, score_model: dict | None = None
+    ) -> SubjectManager:
         cfg = config or ScenarioConfig.build_default()
         mgr = cls.__new__(cls)
         mgr._config = cfg
         mgr._subjects_cfg = cfg.subjects
-        mgr._score_min = 200.0
-        mgr._score_max = 750.0
+        sm = score_model or {}
+        mgr._score_min = float(sm.get("score_min", 200.0))
+        mgr._score_max = float(sm.get("score_max", 750.0))
         mgr.subjects = {}
         for dim in cfg.subjects:
             d = data[dim.name]
