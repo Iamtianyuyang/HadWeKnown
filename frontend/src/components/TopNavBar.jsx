@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { AppBar, Box, Chip, IconButton, Toolbar, Tooltip, Typography } from '@mui/material'
 import { Gear, Key, Moon, Sun, BookOpen, ChartLine, Terminal } from '@phosphor-icons/react'
 
+import { StatusBadge } from './ui'
 import { ApiKeyDialog } from './ApiKeyDialog'
 
 /**
@@ -117,23 +118,7 @@ export function TopNavBar({ page, onChangePage, mode, onToggleMode, status, conn
           <Box sx={{ flex: 1 }} />
 
           {/* 状态 */}
-          <Chip
-            label={statusLabel}
-            size="small"
-            sx={{
-              fontWeight: 600,
-              bgcolor: isRunning
-                ? 'var(--color-success-light)'
-                : isDoneAll || isDoneA
-                  ? 'var(--color-info-light)'
-                  : 'var(--color-surface-muted)',
-              color: isRunning
-                ? 'var(--color-success)'
-                : isDoneAll || isDoneA
-                  ? 'var(--color-info)'
-                  : 'var(--color-text-muted)',
-            }}
-          />
+          <StatusBadge status={status?.status} />
 
           {/* 连接状态 */}
           <Tooltip title={connected ? 'WebSocket 已连接' : 'WebSocket 断开'}>

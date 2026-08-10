@@ -620,7 +620,7 @@ function StudentDetailDialog({ open, agent, history, compareData, timelineBAvail
           </Box>
         </Box>
 
-        {/* 最近决策 */}
+        {/* 最近决策（显示叙事文本而非原始 JSON） */}
         {agent.last_decision && agent.last_decision !== '尚未开始模拟' && (
           <Box>
             <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1, color: 'var(--color-text)' }}>
@@ -633,7 +633,7 @@ function StudentDetailDialog({ open, agent, history, compareData, timelineBAvail
               borderLeft: '3px solid var(--color-accent)',
             }}>
               <Typography variant="body2" sx={{ color: 'var(--color-text)', lineHeight: 1.8 }}>
-                {agent.last_decision}
+                {extractNarrative(agent.last_decision)}
               </Typography>
             </Box>
           </Box>

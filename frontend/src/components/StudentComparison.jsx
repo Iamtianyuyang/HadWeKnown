@@ -8,7 +8,7 @@ import {
 } from 'recharts'
 
 import { agentsApi } from '../api/client'
-import { formatScore } from '../utils/format'
+import { extractNarrative, formatScore } from '../utils/format'
 
 /**
  * 学生全面对比组件
@@ -100,7 +100,7 @@ export function StudentComparison({ agents = [] }) {
       return {
         id,
         name: agent?.name || id,
-        decision: agent?.last_decision || latest.decision || '暂无决策',
+        decision: extractNarrative(agent?.last_decision || latest.decision) || '暂无决策',
         score: agent?.score || 0,
         mood: agent?.mood || 0.5,
       }
