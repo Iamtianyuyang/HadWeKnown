@@ -331,6 +331,21 @@ export function AnalyticsPage() {
 
       {/* 图表区域 */}
       <Box sx={{ maxWidth: 1400, mx: 'auto', px: 3, py: 3 }}>
+        {agents.length === 0 ? (
+          <EmptyState
+            message="暂无学生数据"
+            hint="请先在控制台启动模拟，或加载一个会话"
+            icon="📊"
+          />
+        ) : (
+        <Box>
+        {/* 概览 */}
+        <Typography variant="subtitle2" sx={{
+          fontWeight: 700, color: 'var(--color-text-muted)', letterSpacing: '0.08em',
+          textTransform: 'uppercase', fontSize: 11, mb: 1.5, mt: 1,
+        }}>
+          概览
+        </Typography>
         <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: 3 }}>
 
           {/* 成绩分布 */}
@@ -439,6 +454,17 @@ export function AnalyticsPage() {
             </ChartCard>
           )}
 
+        </Box>
+
+        {/* 对比分析 */}
+        <Typography variant="subtitle2" sx={{
+          fontWeight: 700, color: 'var(--color-text-muted)', letterSpacing: '0.08em',
+          textTransform: 'uppercase', fontSize: 11, mb: 1.5, mt: 4,
+        }}>
+          对比分析
+        </Typography>
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: 3 }}>
+
           {/* A/B 分差分布 */}
           {visibleCharts.has('abDelta') && (
             <ChartCard title="A/B 分差分布" subtitle={`共 ${compareData.agents?.length || 0} 名学生`}>
@@ -492,6 +518,19 @@ export function AnalyticsPage() {
             </ChartCard>
           )}
         </Box>
+
+        </Box>
+        )}
+
+        {/* 明细区（仅在模拟完成后展示） */}
+        {agents.length > 0 && (
+        <Box sx={{ mt: 4 }}>
+        <Typography variant="subtitle2" sx={{
+          fontWeight: 700, color: 'var(--color-text-muted)', letterSpacing: '0.08em',
+          textTransform: 'uppercase', fontSize: 11, mb: 1.5,
+        }}>
+          深度分析
+        </Typography>
 
         {/* 学生全面对比 */}
         {visibleCharts.has('studentCompare') && (
@@ -590,6 +629,8 @@ export function AnalyticsPage() {
               ))}
             </Box>
           </Box>
+        )}
+      </Box>
         )}
       </Box>
     </Box>

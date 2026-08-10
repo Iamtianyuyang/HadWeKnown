@@ -10,6 +10,7 @@ import { DayStoryCard } from '../components/DayStoryCard'
 import { ClassOverviewCard } from '../components/ClassOverviewCard'
 import { StudentInteractionCard } from '../components/StudentInteractionCard'
 import { TrendComparisonCard } from '../components/TrendComparisonCard'
+import { ProgressBar, StatusBadge } from '../components/ui'
 import { SkeletonCard } from '../design-system'
 import { formatScore } from '../utils/format'
 
@@ -218,10 +219,14 @@ export function StoryPage({ dayData, daySummary, events, status: wsStatus, compa
         px: 3, py: 1.5,
       }}>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', maxWidth: 1400, mx: 'auto' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-            <Typography variant="h6" sx={{ fontWeight: 700, color: 'var(--color-text)' }}>
-              若知如此 — 学生成长故事
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
+            <Typography variant="h6" sx={{ fontWeight: 700, color: 'var(--color-text)', whiteSpace: 'nowrap' }}>
+              若知如此
             </Typography>
+            <Typography variant="caption" sx={{ color: 'var(--color-text-muted)', display: { xs: 'none', md: 'block' } }}>
+              学生成长故事
+            </Typography>
+            <StatusBadge status={simStatus?.status} />
             <Chip
               label={`${currentAgents.length} 名学生`}
               size="small"
@@ -287,6 +292,20 @@ export function StoryPage({ dayData, daySummary, events, status: wsStatus, compa
 
       {/* 主内容区 */}
       <Box sx={{ maxWidth: 1400, mx: 'auto', px: 3, py: 3 }}>
+        {/* 模拟进度条（未启动时不显示） */}
+        {simStatus?.status && simStatus?.status !== 'idle' && simStatus?.total_days > 0 && (
+          <Box sx={{
+            mb: 2, px: 2.5, py: 1.5,
+            bgcolor: 'var(--color-surface)', border: '1px solid var(--color-border)',
+            borderRadius: 'var(--radius-xl)', boxShadow: 'var(--shadow-card)',
+          }}>
+            <ProgressBar
+              current={simStatus?.current_day ?? 0}
+              total={simStatus?.total_days ?? 1}
+              timeline={timeline}
+            />
+          </Box>
+        )}
         <BentoGrid>
           {/* 班级概览 - 大卡片 */}
           <BentoCard size="large">
@@ -317,7 +336,13 @@ export function StoryPage({ dayData, daySummary, events, status: wsStatus, compa
             filteredCards.map((card) => (
               <BentoCard
                 key={`${card.id}-${timeline}`}
-                size={card.importance > 0.7 ? 'large' : card.importance > 0.4 ? 'medium' : 'small'}
+                size="medium"
+                sx={card.importance > 0.7 ? {
+                  border: '1.5px solid var(--color-accent)',
+                  boxShadow: 'var(--shadow-elevated)',
+                } : card.importance > 0.4 ? {
+                  border: '1.5px solid var(--color-accent-light)',
+                } : {}}
               >
                 <DayStoryCard card={card} onClick={() => handleCardClick(card.agent)} />
               </BentoCard>
