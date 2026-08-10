@@ -71,7 +71,6 @@ class EpisodicMemory:
         self.emotional_index = EmotionalIndex(
             key_events=[], mood_trajectory=[], anxiety_peaks=[]
         )
-        self._buffer_for_compression: list[MemoryEntry] = []
         self._last_trajectory_day: int = -999
         self._memory_file: Path | None = None
         self._decay_factor: float = 0.95  # 每天记忆权重衰减 5%
@@ -312,5 +311,4 @@ class EpisodicMemory:
         self.emotional_index.key_events.clear()
         self.emotional_index.mood_trajectory.clear()
         self.emotional_index.anxiety_peaks.clear()
-        self._buffer_for_compression.clear()
         self._last_trajectory_day = -999

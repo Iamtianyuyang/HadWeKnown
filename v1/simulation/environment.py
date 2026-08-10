@@ -299,6 +299,8 @@ class SimulationEnvironment:
 
         subject_scores: dict[str, float] = {}
         subject_names = self._config.get_subject_names()
+        # 同一场考试最多一次作弊（此前每科独立判定，一场最多可作弊 6 次）
+        cheated_this_exam = False
 
         for subject_name in subject_names:
             subj = subject_manager.subjects[subject_name]
@@ -307,7 +309,7 @@ class SimulationEnvironment:
             anxiety_penalty = max(0.0, anxiety - 0.55) * float(self.score_model.get("exam_anxiety_penalty_scale", 20))
             sleep_bonus = -10 if sleep_hours < 5.5 else (3 if sleep_hours >= 7.0 else 0)
             drive_bonus = (drive - 0.5) * 6
-            noise = self._rng.gauss(0, float(self.score_model.get("exam_noise_sigma", 8.0)))
+            noise = self._rng.gauss(0, float(self.score_model.get("exam_noise_sigma", 5.0)))
 
             if day == self._config.time.total_days - 1:
                 # 最后一天（day 从 0 开始，total_days-1 是高考日）；
@@ -320,10 +322,14 @@ class SimulationEnvironment:
 
             exam_score = (base + mood_bonus - anxiety_penalty + sleep_bonus + drive_bonus + noise) * difficulty_factor
 
-            cheating_result = self.exam_events.check_cheating(profile, pool, exam_label_full, subject_name)
-            if cheating_result.cheat_type and not cheating_result.was_caught:
+            cheating_result = None
+            if not cheated_this_exam:
+                cheating_result = self.exam_events.check_cheating(profile, pool, exam_label_full, subject_name)
+                if cheating_result.cheat_type:
+                    cheated_this_exam = True
+            if cheating_result is not None and cheating_result.cheat_type and not cheating_result.was_caught:
                 exam_score += cheating_result.score_bonus
-            if cheating_result.was_caught:
+            if cheating_result is not None and cheating_result.was_caught:
                 exam_score = max(
                     0,
                     exam_score - cheating_result.consequences.get(
@@ -334,11 +340,8 @@ class SimulationEnvironment:
 
             super_result = self.exam_events.check_super_performance(profile, pool, subject_name)
             if super_result:
-                exam_score += super_result.bonus
-                pool["_super_bonus_pending_retraction"] = super_result.bonus * 0.6
-
-            if "_super_bonus_pending_retraction" in pool:
-                exam_score -= pool.pop("_super_bonus_pending_retraction")
+                # 超常发挥 40% 留存（模拟发挥中的水分，避免一次性加成过大）
+                exam_score += super_result.bonus * 0.4
 
             anxiety_vol_penalty = volatility * 10
             exam_score -= anxiety_vol_penalty
