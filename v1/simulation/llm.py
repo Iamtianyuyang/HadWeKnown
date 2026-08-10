@@ -11,15 +11,28 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-# Global log callback - can be set to forward logs to webui
-_log_callback: Callable[[dict[str, Any]], None] | None = None
+# Global log callbacks - can be set to forward logs to webui.
+# 支持多个实例叠加注册（互不覆盖）；_log_context 为最后设置者的上下文。
+_log_callbacks: list[Callable[[dict[str, Any]], None]] = []
 _log_context: dict[str, Any] = {}  # Store timeline, day, etc.
 
 
-def set_log_callback(callback: Callable[[dict[str, Any]], None] | None) -> None:
-    """Set a callback to receive log entries for webui."""
-    global _log_callback
-    _log_callback = callback
+def set_log_callback(
+    callback: Callable[[dict[str, Any]], None] | None,
+) -> Callable[[], None]:
+    """注册日志回调（可叠加）。返回注销函数。
+
+    多 SimulationService 实例共存时，各自注册的回调都会收到日志
+    （由实例自行决定是否处理），互不覆盖。
+    """
+    if callback is not None and callback not in _log_callbacks:
+        _log_callbacks.append(callback)
+
+    def _unregister() -> None:
+        if callback in _log_callbacks:
+            _log_callbacks.remove(callback)
+
+    return _unregister
 
 
 def set_log_context(**context: Any) -> None:
@@ -47,9 +60,12 @@ class WebUIHandler(logging.Handler):
             # Add context
             entry.update(_log_context)
 
-            # Forward via callback if set
-            if _log_callback:
-                _log_callback(entry)
+            # Forward via all registered callbacks
+            for cb in _log_callbacks:
+                try:
+                    cb(entry)
+                except Exception:
+                    pass
         except Exception:
             self.handleError(record)
 

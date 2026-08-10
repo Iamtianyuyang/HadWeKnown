@@ -159,7 +159,7 @@ class SessionService:
                 metadata[f"has_timeline_{timeline}"] = True
                 metadata[f"timeline_{timeline}_days"] = self._list_replay_days(key)
 
-        for item_name in ("snapshots",):
+        for item_name in ("snapshots", "memory"):
             src = self.output_dir / item_name
             if src.exists():
                 dst = session_dir / item_name

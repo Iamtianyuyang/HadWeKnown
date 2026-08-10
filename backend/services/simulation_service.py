@@ -903,7 +903,7 @@ class SimulationService:
             raw["llm_request"] = llm_cfg
 
         cfg_path.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
-        return {"message": "参数已保存到 v1/config/simulation.yaml", "run": run_cfg, "llm_request": llm_cfg}
+        return {"message": f"参数已保存到 {cfg_path}", "run": run_cfg, "llm_request": llm_cfg}
 
     async def _run_timeline(self, timeline: str, start_day: int, end_day: int) -> dict[str, Any]:
         """通过统一引擎执行一条时间线；事件 handler 负责广播/落盘/日志。"""
@@ -936,7 +936,8 @@ class SimulationService:
         # 当日状态（事件 handler 之间共享）
         self._day_timeline = timeline
         self._day_exam_label: str | None = None
-        self._day_rows: list[dict[str, Any]] = []
+        # agent_id -> row；day_completed 时按 agents 顺序生成列表（稳定行序）
+        self._day_rows: dict[str, dict[str, Any]] = {}
         self._day_partial_states: dict[str, AgentState] = {}
 
         bus = EventBus()
@@ -990,7 +991,7 @@ class SimulationService:
         self._update_llm_log_context()
         self._push_log("info", f"Day {day} 开始", timeline=timeline, day=day)
         self._day_exam_label = exam_label
-        self._day_rows = []
+        self._day_rows = {}
         self._day_partial_states = {
             agent.id: self._build_runtime_agent_state(agent, day)
             for agent in self.agents
@@ -1084,7 +1085,7 @@ class SimulationService:
                 "exam_label": row["exam_label"],
             }
         )
-        self._day_rows.append(row)
+        self._day_rows[agent_id] = row
         self._day_partial_states[agent_id] = self._row_to_state(agent, row, day)
         update = DayUpdate(
             day=day,
@@ -1147,11 +1148,15 @@ class SimulationService:
         )
         self.latest_day_update = update.model_dump()
         self.in_progress_day_update = None
+        # 按 agents 顺序稳定排序后落盘（replay 行序确定）
+        day_rows_ordered = [
+            self._day_rows[a.id] for a in self.agents if a.id in self._day_rows
+        ]
         rich_day_payload = self._build_rich_day_replay_payload(
             timeline=timeline,
             day=day,
             exam_label=exam_label,
-            day_rows=self._day_rows,
+            day_rows=day_rows_ordered,
             live_update=self.latest_day_update,
         )
         self._persist_day_replay(timeline, day, rich_day_payload)
